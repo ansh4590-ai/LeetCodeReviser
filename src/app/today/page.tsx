@@ -1,0 +1,354 @@
+'use client';
+
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import Link from 'next/link';
+import { useData } from '@/lib/db/data-context';
+import { getTodayQueue, getIntervalLabel, getLocalToday } from '@/lib/scheduler';
+import { Rating, UserProblem } from '@/lib/types';
+
+export default function TodayPage() {
+  const { isReady, userProblems, problems, settings, rateProblem } = useData();
+
+  // Additional quota requested for today via "Review 5 more today"
+  const [additionalQuota, setAdditionalQuota] = useState<number>(0);
+  const [ratingInProgress, setRatingInProgress] = useState<string | null>(null);
+
+  const problemsMap = useMemo(() => {
+    return new Map(problems.map(p => [p.id, p]));
+  }, [problems]);
+
+  const queue = useMemo(() => {
+    return getTodayQueue(
+      userProblems,
+      problemsMap,
+      settings.dailyCap,
+      additionalQuota,
+      getLocalToday()
+    );
+  }, [userProblems, problemsMap, settings.dailyCap, additionalQuota]);
+
+  // Active problem is the first problem in queue
+  const activeProblem = queue.problems[0] as
+    | (UserProblem & { problem: (typeof problems)[0] })
+    | undefined;
+
+  const handleRate = useCallback(
+    async (rating: Rating) => {
+      if (!activeProblem || ratingInProgress) return;
+      setRatingInProgress(activeProblem.problemId);
+      try {
+        await rateProblem(activeProblem, rating);
+      } finally {
+        setRatingInProgress(null);
+      }
+    },
+    [activeProblem, ratingInProgress, rateProblem]
+  );
+
+  // Keyboard shortcuts 1, 2, 3 (with rule 11: do not fire while typing in an input/textarea)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Rule 11 check:
+      const activeEl = document.activeElement;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          (activeEl as HTMLElement).isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === '1') {
+        e.preventDefault();
+        handleRate('forgot');
+      } else if (e.key === '2') {
+        e.preventDefault();
+        handleRate('hard');
+      } else if (e.key === '3') {
+        e.preventDefault();
+        handleRate('easy');
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleRate]);
+
+  if (!isReady) {
+    return (
+      <div className="w-full max-w-[960px] mx-auto px-4 py-16 flex flex-col items-center justify-center">
+        <div className="w-8 h-8 rounded-md bg-[var(--accent-primary-container)] animate-pulse mb-3" />
+        <span className="text-xs text-[var(--text-muted)]">Loading review queue...</span>
+      </div>
+    );
+  }
+
+  // Empty state: No problems imported at all
+  if (userProblems.length === 0) {
+    return (
+      <div className="w-full max-w-[960px] mx-auto px-4 py-16 flex flex-col items-center text-center">
+        <div className="w-14 h-14 rounded-full bg-[var(--bg-surface-low)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--accent-primary)] mb-4">
+          <span className="material-symbols-outlined text-[28px]">inventory_2</span>
+        </div>
+        <h1 className="text-xl font-semibold text-[var(--text-primary)] mb-2">
+          Your revision queue is empty
+        </h1>
+        <p className="text-xs text-[var(--text-muted)] max-w-sm mb-6 leading-relaxed">
+          Import your solved LeetCode problems to automatically generate your spaced repetition schedule.
+        </p>
+        <Link
+          href="/import"
+          className="px-5 py-2.5 rounded-md bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium flex items-center gap-2 shadow-xs transition-colors"
+        >
+          <span className="material-symbols-outlined text-[16px]">sync</span>
+          <span>Import solved problems</span>
+        </Link>
+      </div>
+    );
+  }
+
+  const rolloverCount = Math.max(0, queue.totalDue - queue.problems.length);
+  const totalInSession = queue.reviewed + queue.problems.length;
+  const progressPct =
+    totalInSession > 0 ? Math.min(100, Math.round((queue.reviewed / totalInSession) * 100)) : 100;
+
+  return (
+    <div className="w-full max-w-[960px] mx-auto px-4 py-6 flex flex-col gap-6">
+      {/* Header & Session Progress */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between pb-4 border-b border-[var(--border-hairline)]/40 gap-4">
+        <div>
+          <div className="inline-flex items-center gap-1.5 text-[var(--accent-primary)] text-xs font-semibold tracking-wider uppercase mb-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-primary-container)] animate-pulse" />
+            <span>Spaced repetition queue</span>
+          </div>
+          <h1 className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
+            Today&apos;s reviews
+          </h1>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">
+            {new Date().toLocaleDateString(undefined, {
+              weekday: 'long',
+              month: 'short',
+              day: 'numeric',
+            })}
+          </p>
+        </div>
+
+        {/* Session Progress Meter */}
+        <div className="min-w-[220px]">
+          <div className="flex items-center justify-between text-xs mb-1.5">
+            <span className="text-[var(--text-muted)]">Session progress</span>
+            <span className="font-semibold text-[var(--text-primary)]">
+              {queue.reviewed} of {totalInSession} reviewed
+            </span>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-[var(--bg-surface-subtle)] overflow-hidden">
+            <div
+              className="h-full bg-[var(--accent-primary-container)] transition-all duration-300"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Rollover notice banner if more due problems exceed the daily cap */}
+      {rolloverCount > 0 && (
+        <div className="p-3.5 rounded-lg bg-[var(--bg-surface-low)] border border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-[var(--text-primary)]">
+            <span className="material-symbols-outlined text-[18px] text-[var(--accent-primary)]">
+              info
+            </span>
+            <span>
+              <strong>{rolloverCount} more problems</strong> due today are rolling over to keep your session focused.
+            </span>
+          </div>
+          <button
+            onClick={() => setAdditionalQuota(prev => prev + 5)}
+            className="px-3 py-1.5 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[var(--text-primary)] font-medium text-xs transition-colors self-start sm:self-auto shrink-0"
+          >
+            Review 5 more today
+          </button>
+        </div>
+      )}
+
+      {/* Active Queue or All Caught Up State */}
+      {queue.problems.length > 0 ? (
+        <div className="space-y-4">
+          {queue.problems.map((up, idx) => {
+            const isFirst = idx === 0;
+            const prob = up.problem;
+
+            const isOverdue = up.dueDate < getLocalToday();
+
+            const borderColor =
+              prob.difficulty === 'Easy'
+                ? 'border-l-[var(--diff-easy)]'
+                : prob.difficulty === 'Medium'
+                ? 'border-l-[var(--diff-med)]'
+                : prob.difficulty === 'Hard'
+                ? 'border-l-[var(--diff-hard)]'
+                : 'border-l-[var(--diff-neutral)]';
+
+            return (
+              <article
+                key={up.id}
+                className={`relative bg-[var(--bg-surface)] rounded-md border border-[var(--border-hairline)] border-l-4 ${borderColor} p-4 sm:p-5 transition-all shadow-xs ${
+                  !isFirst ? 'opacity-85' : 'ring-1 ring-[var(--accent-primary)]/20'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                      <h2 className="font-semibold text-base text-[var(--text-primary)]">
+                        {prob.number ? `${prob.number}. ` : ''}
+                        {prob.title}
+                      </h2>
+
+                      {/* Difficulty chip */}
+                      {prob.difficulty ? (
+                        <span
+                          className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                            prob.difficulty === 'Easy'
+                              ? 'bg-[var(--diff-easy-bg)] text-[var(--diff-easy)] border border-[var(--diff-easy-border)]'
+                              : prob.difficulty === 'Medium'
+                              ? 'bg-[var(--diff-med-bg)] text-[var(--diff-med)] border border-[var(--diff-med-border)]'
+                              : 'bg-[var(--diff-hard-bg)] text-[var(--diff-hard)] border border-[var(--diff-hard-border)]'
+                          }`}
+                        >
+                          {prob.difficulty}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded text-[11px] bg-[var(--diff-neutral-bg)] text-[var(--diff-neutral)] border border-[var(--diff-neutral-border)]">
+                          Difficulty unknown
+                        </span>
+                      )}
+
+                      {/* Overdue tag */}
+                      {isOverdue && (
+                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20">
+                          Overdue ({up.dueDate})
+                        </span>
+                      )}
+
+                      {/* Topics (only if explicitly set - rule 4) */}
+                      {prob.topics &&
+                        prob.topics.map(t => (
+                          <span
+                            key={t}
+                            className="px-2 py-0.5 rounded text-[11px] bg-[var(--bg-surface-low)] text-[var(--text-muted)] border border-[var(--border-hairline)]"
+                          >
+                            {t}
+                          </span>
+                        ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                      <span>Step {up.step + 1} of 7</span>
+                      <span>•</span>
+                      <span>{up.reviewCount} previous reviews</span>
+                      {up.lastReviewedAt && (
+                        <>
+                          <span>•</span>
+                          <span>
+                            Last: {new Date(up.lastReviewedAt).toLocaleDateString()}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* LeetCode link */}
+                  <a
+                    href={
+                      prob.url ||
+                      (prob.number
+                        ? `https://leetcode.com/problemset/?search=${prob.number}`
+                        : `https://leetcode.com/problemset/?search=${encodeURIComponent(prob.title)}`)
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs text-[var(--accent-primary)] hover:underline shrink-0"
+                  >
+                    <span>Open on LeetCode</span>
+                    <span className="material-symbols-outlined text-[14px]">arrow_outward</span>
+                  </a>
+                </div>
+
+                {/* Rating buttons */}
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]/30">
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <button
+                      onClick={() => handleRate('forgot')}
+                      disabled={ratingInProgress !== null}
+                      className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-red-500/10 text-[var(--text-primary)] hover:text-red-600 dark:hover:text-red-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors"
+                      title="Forgot (Shortcut: 1)"
+                    >
+                      {getIntervalLabel(up.step, 'forgot')}
+                    </button>
+                    <button
+                      onClick={() => handleRate('hard')}
+                      disabled={ratingInProgress !== null}
+                      className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-amber-500/10 text-[var(--text-primary)] hover:text-amber-600 dark:hover:text-amber-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors"
+                      title="Hard (Shortcut: 2)"
+                    >
+                      {getIntervalLabel(up.step, 'hard')}
+                    </button>
+                    <button
+                      onClick={() => handleRate('easy')}
+                      disabled={ratingInProgress !== null}
+                      className="flex-1 sm:flex-initial px-4 py-1.5 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium transition-colors shadow-xs"
+                      title="Easy (Shortcut: 3)"
+                    >
+                      {getIntervalLabel(up.step, 'easy')}
+                    </button>
+                  </div>
+
+                  <span className="text-[11px] text-[var(--text-subtle)] hidden sm:inline">
+                    Shortcuts: <strong>1</strong> • <strong>2</strong> • <strong>3</strong>
+                  </span>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        /* All Caught Up State */
+        <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-hairline)] p-8 sm:p-12 text-center flex flex-col items-center justify-center my-4 shadow-xs">
+          <div className="w-12 h-12 rounded-full bg-[var(--bg-surface-low)] text-[var(--accent-primary)] flex items-center justify-center mb-3 border border-[var(--border-hairline)]">
+            <span className="material-symbols-outlined text-[28px]">check_circle</span>
+          </div>
+          <h2 className="text-xl font-semibold text-[var(--text-primary)] mb-2">
+            Nothing due today. Well done!
+          </h2>
+          <p className="text-xs text-[var(--text-muted)] max-w-md mb-6 leading-relaxed">
+            You have cleared today&apos;s active revision workload. Take a break, come back tomorrow, or explore your upcoming retention schedule.
+          </p>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/schedule"
+              className="px-4 py-2 rounded-md bg-[var(--accent-primary-container)] text-white text-xs font-medium hover:bg-[var(--accent-primary-hover)] transition-colors"
+            >
+              View schedule
+            </Link>
+            <Link
+              href="/library"
+              className="px-4 py-2 rounded-md bg-[var(--bg-surface-low)] text-[var(--text-primary)] border border-[var(--border-hairline)] text-xs font-medium hover:bg-[var(--bg-surface-subtle)] transition-colors"
+            >
+              Browse library
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Algorithm footnote */}
+      <div className="pt-2 flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+        <div className="flex items-center gap-2">
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-primary-container)]" />
+          <span>7-step expanding interval ladder [1, 3, 7, 14, 30, 60, 120] days</span>
+        </div>
+        <span>Local timezone applied</span>
+      </div>
+    </div>
+  );
+}

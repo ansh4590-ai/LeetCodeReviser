@@ -1,36 +1,94 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Reviser — Spaced Revision for LeetCode
 
-## Getting Started
+Reviser is a focused, editorial web app for spaced repetition of solved LeetCode problems. Rather than re-solving random problems or suffering cramming backlogs before coding interviews, Reviser schedules disciplined reviews across a 7-step expanding interval ladder.
 
-First, run the development server:
+---
 
+## The 7-Step Expanding Interval Ladder
+
+Problems advance through deterministic interval stages:
+- **Intervals (days):** `[1, 3, 7, 14, 30, 60, 120]`
+- **Imported problems** start at Step 1 (interval = 3 days).
+- **Ratings:**
+  - **Easy:** Advances 1 step (capped at Step 7 / 120 days).
+  - **Hard:** Repeats the current step.
+  - **Forgot:** Resets to Step 0 (interval = 1 day) for consolidation.
+- **Backlog clearance:** Imported problems are spread evenly starting today across your chosen daily quota (`reviewsPerDay`, default 5/day).
+- **Rollover queue:** Only your daily quota is shown on the Today queue; extra due problems roll over cleanly with an on-demand "Review 5 more today" option. Overdue items are automatically prioritized first.
+
+---
+
+## Tech Stack & Architecture
+
+- **Framework:** Next.js 15 (App Router) + TypeScript
+- **Styling:** Tailwind CSS 4 with custom editorial tokens ("Quiet Focus / Editorial Repetition")
+- **Typography:** IBM Plex Sans + Material Symbols Outlined
+- **Storage (Phase 1):** Browser-local IndexedDB via `idb`, with a swappable `DataService` abstraction interface ready for Supabase in Phase 2
+- **Privacy:** 100% private, zero LeetCode passwords or cookies required, no backend calls to LeetCode servers
+
+---
+
+## Quick Start & Setup
+
+### 1. Prerequisites
+- Node.js 18+ (tested on Node v20 & v22)
+- npm or pnpm
+
+### 2. Installation
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd reviser
+npm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 3. Run Development Server
+```bash
+npm run dev
+```
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 4. Run Unit Tests
+Unit tests run using Node's built-in test runner via `tsx`:
+```bash
+npm test
+```
+This tests:
+- **Import parser:** official sample, trailing difficulty, slugs, URLs, checkmarks, noise filtering, and deduplication
+- **Scheduling engine:** Easy/Hard/Forgot transitions, step caps, spreading imports, overdue ordering, rollover logic, leap years, month boundaries, and streak calculations.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### 5. Production Build
+```bash
+npm run build
+npm start
+```
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## Environment Variables
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+In **Phase 1**, all storage is local in your browser via IndexedDB, so **no environment variables are required**.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+In **Phase 2 (Supabase integration)**, the following environment variables will be used:
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+```
 
-## Deploy on Vercel
+---
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Application Routes
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `/`: Smart entry point (shows Landing if no problems imported yet; automatically redirects to Today once imported)
+- `/today`: Daily spaced repetition review queue with keyboard shortcuts (`1` = Forgot, `2` = Hard, `3` = Easy)
+- `/schedule`: Monthly calendar grid with day inspection panel
+- `/library`: Searchable data table with difficulty filtering, manual tag management, and stage distribution
+- `/stats`: Real analytics dashboard (streak, retention rate, 14-day bar chart, ladder maturity breakdown)
+- `/import`: 4-step import walkthrough with safe console snippet and preview table
+- `/landing`: Interactive product overview with live interval ladder simulator
+- `/settings`: Daily review quota, light/dark theme switcher, and JSON backup export/import
+- `/privacy`: Local-first privacy policy and trademark attribution
+
+---
+
+## Backup & Restore
+
+Because browsers can clear IndexedDB when device storage is constrained, go to **Settings** (`/settings`) to download a timestamped `reviser-backup-YYYY-MM-DD.json` file anytime. You can restore this backup on any browser or device.

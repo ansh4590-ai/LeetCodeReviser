@@ -1,26 +1,87 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-canvas: #faf9ff;
+  --bg-surface: #ffffff;
+  --bg-surface-low: #f1f3ff;
+  --bg-surface-subtle: #e9edff;
+  --bg-surface-high: #e2e8fb;
+  
+  --text-primary: #151b29;
+  --text-muted: #3e4947;
+  --text-subtle: #6e7977;
+  
+  --border-hairline: #bdc9c6;
+  --border-strong: #6e7977;
+  
+  --accent-primary: #005c55;
+  --accent-primary-container: #0f766e;
+  --accent-primary-hover: #115e59;
+  --text-on-primary: #ffffff;
+
+  --diff-easy: #005c55;
+  --diff-easy-bg: #f0fdfa;
+  --diff-easy-border: #99f6e4;
+
+  --diff-med: #9b4500;
+  --diff-med-bg: #fffbeb;
+  --diff-med-border: #fed7aa;
+
+  --diff-hard: #a3140d;
+  --diff-hard-bg: #fef2f2;
+  --diff-hard-border: #fecaca;
+
+  --diff-neutral: #52525b;
+  --diff-neutral-bg: #f4f4f5;
+  --diff-neutral-border: #e4e4e7;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+.dark {
+  --bg-canvas: #12161D;
+  --bg-surface: #1B212B;
+  --bg-surface-low: #1e2632;
+  --bg-surface-subtle: #242C38;
+  --bg-surface-high: #2D3746;
+  
+  --text-primary: #E8EBF0;
+  --text-muted: #9BA3AF;
+  --text-subtle: #6B7280;
+  
+  --border-hairline: #2D3746;
+  --border-strong: #4B5565;
+  
+  --accent-primary: #2DD4BF;
+  --accent-primary-container: #0f766e;
+  --accent-primary-hover: #14b8a6;
+  --text-on-primary: #042F2E;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --diff-easy: #2DD4BF;
+  --diff-easy-bg: rgba(15, 118, 110, 0.2);
+  --diff-easy-border: rgba(45, 212, 191, 0.4);
+
+  --diff-med: #FBBF24;
+  --diff-med-bg: rgba(180, 83, 9, 0.2);
+  --diff-med-border: rgba(251, 191, 36, 0.4);
+
+  --diff-hard: #F87171;
+  --diff-hard-bg: rgba(180, 35, 24, 0.2);
+  --diff-hard-border: rgba(248, 113, 113, 0.4);
+
+  --diff-neutral: #9CA3AF;
+  --diff-neutral-bg: rgba(107, 114, 128, 0.2);
+  --diff-neutral-border: rgba(156, 163, 175, 0.4);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-primary-container);
+  outline-offset: 2px;
 }
