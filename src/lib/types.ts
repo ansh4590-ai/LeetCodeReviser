@@ -94,6 +94,11 @@ export interface DataService {
   // Reviews log
   getAllReviews(): Promise<Review[]>;
   addReview(review: Review): Promise<void>;
+  /**
+   * Atomically writes an updated UserProblem AND its Review log entry in one transaction.
+   * Prevents half-written state if either write fails.
+   */
+  rateProblemAtomic(updated: UserProblem, review: Review): Promise<void>;
 
   // Settings
   getSettings(): Promise<Settings>;
@@ -102,8 +107,27 @@ export interface DataService {
   // Bulk operations
   getProblemsCount(): Promise<number>;
   exportAllData(): Promise<ExportData>;
+  /**
+   * Validates the entire backup structure before touching any existing data.
+   * Throws a descriptive error if anything is wrong. Only then clears and writes.
+   */
   importAllData(data: ExportData): Promise<void>;
+  /**
+   * Insert only new problems — those whose id does not already exist.
+   * Returns the count of newly inserted records (problems inserted, userProblems inserted).
+   * Never overwrites existing UserProblem schedules or review history.
+   */
+  insertNewProblems(
+    problems: Problem[],
+    userProblems: UserProblem[]
+  ): Promise<{ inserted: number; skipped: number }>;
   deleteAllData(): Promise<void>;
+}
+
+/** Summary returned by insertNewProblems / saveImports */
+export interface ImportResult {
+  inserted: number;
+  skipped: number;
 }
 
 export interface ExportData {

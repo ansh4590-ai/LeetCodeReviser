@@ -6,15 +6,28 @@ import { useTheme } from '@/components/layout/theme-provider';
 import { ExportData } from '@/lib/types';
 import { getLocalToday } from '@/lib/scheduler';
 
+/** Counts extracted from a validated backup for the confirmation dialog. */
+interface BackupPreview {
+  data: ExportData;
+  problemCount: number;
+  scheduleCount: number;
+  reviewCount: number;
+}
+
 export default function SettingsPage() {
-  const { isReady, settings, updateSettings, exportBackup, importBackup, resetAllData } = useData();
+  const { isReady, storageError, retryLoad, settings, updateSettings, exportBackup, importBackup, resetAllData } =
+    useData();
   const { theme, setTheme } = useTheme();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dailyCap, setDailyCap] = useState<number>(settings.dailyCap || 5);
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
-  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [importStatus, setImportStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
+
+  // HIGH fix: backup preview state for the confirmation step
+  const [restorePreview, setRestorePreview] = useState<BackupPreview | null>(null);
+  const [isRestoring, setIsRestoring] = useState<boolean>(false);
 
   const handleSaveDailyCap = async () => {
     await updateSettings({ dailyCap });
@@ -37,46 +50,105 @@ export default function SettingsPage() {
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Failed to export backup', err);
-      alert('Failed to export backup file.');
+      setImportStatus({ text: 'Failed to export backup file.', isError: true });
+      setTimeout(() => setImportStatus(null), 3500);
     }
   };
 
+  /**
+   * HIGH fix: Parse and VALIDATE the file entirely before showing anything.
+   * On success, show a confirmation dialog with counts — do not write yet.
+   * Only the confirmed "Yes, replace" button actually calls importBackup.
+   */
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    try {
-      setImportStatus('Reading backup file...');
-      const text = await file.text();
-      const parsed = JSON.parse(text) as ExportData;
+    setImportStatus({ text: 'Reading backup file…', isError: false });
 
-      if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.problems)) {
-        throw new Error('Invalid or corrupted backup JSON file.');
+    try {
+      const text = await file.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error('The file is not valid JSON.');
       }
 
-      await importBackup(parsed);
-      setImportStatus(`Successfully restored ${parsed.problems.length} problems!`);
-      setTimeout(() => setImportStatus(null), 3000);
+      // Basic structure check before passing to the service's full validator
+      const d = parsed as Record<string, unknown>;
+      if (!d || typeof d !== 'object') throw new Error('Backup file is not a JSON object.');
+      if (d.version !== 1) throw new Error(`Unsupported backup version "${d.version}".`);
+      if (!Array.isArray(d.problems)) throw new Error('Backup is missing the "problems" array.');
+      if (!Array.isArray(d.userProblems)) throw new Error('Backup is missing the "userProblems" array.');
+      if (!Array.isArray(d.reviews)) throw new Error('Backup is missing the "reviews" array.');
+
+      // Show preview and confirmation dialog — no write yet
+      setRestorePreview({
+        data: parsed as ExportData,
+        problemCount: (d.problems as unknown[]).length,
+        scheduleCount: (d.userProblems as unknown[]).length,
+        reviewCount: (d.reviews as unknown[]).length,
+      });
+      setImportStatus(null);
     } catch (err) {
-      console.error('Failed to import backup', err);
-      setImportStatus('Error: Invalid backup file format.');
-      setTimeout(() => setImportStatus(null), 3500);
+      const msg = err instanceof Error ? err.message : String(err);
+      setImportStatus({ text: `Error: ${msg}`, isError: true });
+      setTimeout(() => setImportStatus(null), 4000);
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  /** Called when user clicks "Yes, replace my data" in the confirmation dialog. */
+  const handleConfirmRestore = async () => {
+    if (!restorePreview) return;
+    setIsRestoring(true);
+    try {
+      await importBackup(restorePreview.data);
+      setRestorePreview(null);
+      setImportStatus({
+        text: `Restored ${restorePreview.problemCount} problems and ${restorePreview.reviewCount} reviews.`,
+        isError: false,
+      });
+      setTimeout(() => setImportStatus(null), 4000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setRestorePreview(null);
+      setImportStatus({ text: `Restore failed: ${msg}`, isError: true });
+      setTimeout(() => setImportStatus(null), 5000);
+    } finally {
+      setIsRestoring(false);
     }
   };
 
   const handleResetData = async () => {
     await resetAllData();
     setConfirmReset(false);
-    alert('All local revision data has been deleted.');
   };
+
+  // ── Storage error state ──────────────────────────────────────────────────
+  if (isReady && storageError) {
+    return (
+      <div className="w-full max-w-[720px] mx-auto px-4 py-16 flex flex-col items-center text-center gap-4">
+        <span className="material-symbols-outlined text-[36px] text-red-500">error</span>
+        <h1 className="text-lg font-semibold text-[var(--text-primary)]">Storage error</h1>
+        <p className="text-xs text-[var(--text-muted)] max-w-sm leading-relaxed">{storageError}</p>
+        <button
+          onClick={retryLoad}
+          className="px-4 py-2 rounded-md bg-[var(--accent-primary-container)] text-white text-xs font-medium hover:bg-[var(--accent-primary-hover)] transition-colors"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (!isReady) {
     return (
       <div className="w-full max-w-[960px] mx-auto px-4 py-16 flex flex-col items-center justify-center">
         <div className="w-8 h-8 rounded-md bg-[var(--accent-primary-container)] animate-pulse mb-3" />
-        <span className="text-xs text-[var(--text-muted)]">Loading settings...</span>
+        <span className="text-xs text-[var(--text-muted)]">Loading settings…</span>
       </div>
     );
   }
@@ -86,7 +158,7 @@ export default function SettingsPage() {
       {/* Title */}
       <div className="pb-4 border-b border-[var(--border-hairline)]/40">
         <h1 className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
-          Settings & backups
+          Settings &amp; backups
         </h1>
         <p className="text-xs text-[var(--text-muted)] mt-0.5">
           Manage your daily revision capacity, visual theme, and local browser data.
@@ -147,7 +219,7 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* Backup and Restore (Rule 8) */}
+      {/* Backup and Restore */}
       <section className="p-5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xs space-y-4">
         <div>
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">Data backups</h2>
@@ -183,8 +255,59 @@ export default function SettingsPage() {
         </div>
 
         {importStatus && (
-          <div className="p-2.5 rounded bg-[var(--bg-surface-low)] border border-[var(--border-hairline)] text-xs text-[var(--accent-primary)] font-medium">
-            {importStatus}
+          <div
+            className={`p-2.5 rounded border text-xs font-medium ${
+              importStatus.isError
+                ? 'bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-400'
+                : 'bg-[var(--bg-surface-low)] border-[var(--border-hairline)] text-[var(--accent-primary)]'
+            }`}
+          >
+            {importStatus.text}
+          </div>
+        )}
+
+        {/* HIGH fix: Confirmation dialog shown before any data is replaced */}
+        {restorePreview && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="restore-dialog-title"
+            className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-3"
+          >
+            <div className="flex items-start gap-2">
+              <span className="material-symbols-outlined text-[20px] text-amber-600 dark:text-amber-400 shrink-0 mt-0.5">
+                warning
+              </span>
+              <div>
+                <p id="restore-dialog-title" className="text-xs font-semibold text-[var(--text-primary)]">
+                  Replace your current data?
+                </p>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                  This backup contains{' '}
+                  <strong>{restorePreview.problemCount} problems</strong>,{' '}
+                  <strong>{restorePreview.scheduleCount} schedules</strong>, and{' '}
+                  <strong>{restorePreview.reviewCount} review records</strong>. Your existing data
+                  will be permanently replaced.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleConfirmRestore}
+                disabled={isRestoring}
+                className="px-3.5 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                {isRestoring ? 'Restoring…' : 'Yes, replace my data'}
+              </button>
+              <button
+                onClick={() => setRestorePreview(null)}
+                disabled={isRestoring}
+                className="px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] text-xs text-[var(--text-muted)] border border-[var(--border-hairline)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         )}
       </section>
@@ -226,4 +349,5 @@ export default function SettingsPage() {
     </div>
   );
 }
+
 

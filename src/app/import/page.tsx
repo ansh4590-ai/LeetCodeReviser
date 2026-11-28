@@ -26,7 +26,7 @@ export default function ImportPage() {
   const [reviewsPerDay, setReviewsPerDay] = useState<number>(5);
   const [copiedSnippet, setCopiedSnippet] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
-  const [saveSuccessCount, setSaveSuccessCount] = useState<number | null>(null);
+  const [saveResult, setSaveResult] = useState<{ inserted: number; skipped: number } | null>(null);
 
   // Live tolerant parser execution
   const parseResult = useMemo(() => {
@@ -62,11 +62,11 @@ export default function ImportPage() {
     if (!parseResult || parseResult.problems.length === 0) return;
     setIsSaving(true);
     try {
-      const count = await saveImports(parseResult.problems, reviewsPerDay, newestFirst);
-      setSaveSuccessCount(count);
+      const result = await saveImports(parseResult.problems, reviewsPerDay, newestFirst);
+      setSaveResult(result);
       setTimeout(() => {
         router.push('/today');
-      }, 1200);
+      }, 1500);
     } catch (err) {
       console.error('Failed to save imported problems', err);
     } finally {
@@ -437,8 +437,8 @@ export default function ImportPage() {
                   <span>
                     {isSaving
                       ? 'Building schedule...'
-                      : saveSuccessCount !== null
-                      ? `Imported ${saveSuccessCount} problems!`
+                      : saveResult !== null
+                      ? `Added ${saveResult.inserted} new${saveResult.skipped > 0 ? `, skipped ${saveResult.skipped} existing` : ''}!`
                       : `Build schedule for ${parseResult.problems.length} problems`}
                   </span>
                 </button>

@@ -7,7 +7,7 @@ import { getTodayQueue, getIntervalLabel, getLocalToday } from '@/lib/scheduler'
 import { Rating, UserProblem } from '@/lib/types';
 
 export default function TodayPage() {
-  const { isReady, userProblems, problems, settings, rateProblem } = useData();
+  const { isReady, storageError, retryLoad, userProblems, problems, settings, rateProblem } = useData();
 
   // Additional quota requested for today via "Review 5 more today"
   const [additionalQuota, setAdditionalQuota] = useState<number>(0);
@@ -81,6 +81,23 @@ export default function TodayPage() {
       <div className="w-full max-w-[960px] mx-auto px-4 py-16 flex flex-col items-center justify-center">
         <div className="w-8 h-8 rounded-md bg-[var(--accent-primary-container)] animate-pulse mb-3" />
         <span className="text-xs text-[var(--text-muted)]">Loading review queue...</span>
+      </div>
+    );
+  }
+
+  // MEDIUM: Surface storage read errors with a Retry action
+  if (storageError) {
+    return (
+      <div className="w-full max-w-[960px] mx-auto px-4 py-16 flex flex-col items-center text-center gap-4">
+        <span className="material-symbols-outlined text-[36px] text-red-500">error</span>
+        <h1 className="text-lg font-semibold text-[var(--text-primary)]">Could not load your review queue</h1>
+        <p className="text-xs text-[var(--text-muted)] max-w-sm leading-relaxed">{storageError}</p>
+        <button
+          onClick={retryLoad}
+          className="px-4 py-2 rounded-md bg-[var(--accent-primary-container)] text-white text-xs font-medium hover:bg-[var(--accent-primary-hover)] transition-colors"
+        >
+          Retry
+        </button>
       </div>
     );
   }

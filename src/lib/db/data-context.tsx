@@ -12,19 +12,30 @@ import {
   Rating,
   ParsedProblem,
   ExportData,
+  ImportResult,
 } from '../types';
 import { applyRating, spreadImports, getLocalToday } from '../scheduler';
 
 interface DataContextType {
   service: DataService;
   isReady: boolean;
+  storageError: string | null;
+  retryLoad: () => void;
   problems: Problem[];
   userProblems: UserProblem[];
   reviews: Review[];
   settings: Settings;
   refresh: () => Promise<void>;
   rateProblem: (userProblem: UserProblem, rating: Rating) => Promise<void>;
-  saveImports: (parsed: ParsedProblem[], reviewsPerDay: number, newestFirst: boolean) => Promise<number>;
+  /**
+   * Saves imported problems, skipping those that already exist.
+   * Returns inserted/skipped counts so the UI can show an informative message.
+   */
+  saveImports: (
+    parsed: ParsedProblem[],
+    reviewsPerDay: number,
+    newestFirst: boolean
+  ) => Promise<ImportResult>;
   updateSettings: (settings: Partial<Settings>) => Promise<void>;
   exportBackup: () => Promise<ExportData>;
   importBackup: (data: ExportData) => Promise<void>;
@@ -36,6 +47,7 @@ const DataContext = createContext<DataContextType | null>(null);
 export function DataProvider({ children }: { children: ReactNode }) {
   const [service] = useState<DataService>(() => new IndexedDBDataService());
   const [isReady, setIsReady] = useState<boolean>(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [userProblems, setUserProblems] = useState<UserProblem[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -53,27 +65,43 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setUserProblems(ups);
       setReviews(revs);
       setSettings(sets);
+      // Clear any previous error on successful read
+      setStorageError(null);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       console.error('Failed to load data from IndexedDB:', err);
+      // Surface the error to the UI; do NOT mark ready so we show an error state
+      setStorageError(msg);
     }
   }, [service]);
+
+  const load = useCallback(async () => {
+    setIsReady(false);
+    setStorageError(null);
+    try {
+      await refresh();
+    } finally {
+      setIsReady(true);
+    }
+  }, [refresh]);
 
   useEffect(() => {
     let mounted = true;
     (async () => {
-      await refresh();
-      if (mounted) setIsReady(true);
+      await load();
+      if (!mounted) return;
     })();
     return () => {
       mounted = false;
     };
-  }, [refresh]);
+  }, [load]);
 
+  /**
+   * HIGH: Use atomic write (schedule + review log in one transaction).
+   */
   const rateProblem = useCallback(
     async (up: UserProblem, rating: Rating) => {
       const updated = applyRating(up, rating, getLocalToday());
-      await service.upsertUserProblem(updated);
-
       const review: Review = {
         id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         problemId: up.problemId,
@@ -82,14 +110,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
         newStep: updated.step,
         reviewedAt: new Date().toISOString(),
       };
-      await service.addReview(review);
+      // Single atomic write — both succeed or both fail
+      await service.rateProblemAtomic(updated, review);
       await refresh();
     },
     [service, refresh]
   );
 
+  /**
+   * HIGH: Skip problems that already exist. Never overwrites existing schedules.
+   */
   const saveImports = useCallback(
-    async (parsed: ParsedProblem[], reviewsPerDay: number, newestFirst: boolean): Promise<number> => {
+    async (parsed: ParsedProblem[], reviewsPerDay: number, newestFirst: boolean): Promise<ImportResult> => {
       const { problems: newProbs, userProblems: newUps } = spreadImports(
         parsed,
         reviewsPerDay,
@@ -97,13 +129,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         getLocalToday()
       );
 
-      await Promise.all([
-        service.upsertProblems(newProbs),
-        service.upsertUserProblems(newUps),
-      ]);
-
+      const result = await service.insertNewProblems(newProbs, newUps);
       await refresh();
-      return newUps.length;
+      return result;
     },
     [service, refresh]
   );
@@ -138,6 +166,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       value={{
         service,
         isReady,
+        storageError,
+        retryLoad: load,
         problems,
         userProblems,
         reviews,
@@ -163,4 +193,3 @@ export function useData(): DataContextType {
   }
   return context;
 }
-

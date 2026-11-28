@@ -145,7 +145,7 @@ test('getTodayQueue prioritizes overdue items and enforces dailyCap with rollove
   // Daily cap of 3
   const queue = getTodayQueue(userProblems, mockProblems, 3, 0, '2026-11-10');
 
-  // Total due should be 5 (items 1, 2, 3, 4, 5)
+  // Total due should be 5 (items 1, 2, 3, 4, 5); none reviewed today yet
   assert.equal(queue.totalDue, 5);
 
   // Active queue should be capped at 3
@@ -160,6 +160,40 @@ test('getTodayQueue prioritizes overdue items and enforces dailyCap with rollove
   // Extra quota request ("Review 5 more today"):
   const expanded = getTodayQueue(userProblems, mockProblems, 3, 5, '2026-11-10');
   assert.equal(expanded.problems.length, 5); // All 5 due items now included
+});
+
+test('getTodayQueue: completing cap problems hides queue; "5 more" reveals exact remainder', () => {
+  const today = '2026-11-15';
+
+  // Build 8 problems all due today
+  const mockProblems: Problem[] = Array.from({ length: 8 }, (_, i) => ({
+    id: String(i + 1),
+    number: i + 1,
+    title: `Problem ${i + 1}`,
+  }));
+
+  // Problems 1-5 were reviewed today; problems 6-8 are still pending
+  const reviewedTs = new Date(`${today}T09:00:00.000Z`).toISOString();
+  const userProblems: UserProblem[] = Array.from({ length: 8 }, (_, i) => ({
+    id: String(i + 1),
+    problemId: String(i + 1),
+    step: 1,
+    dueDate: today,
+    reviewCount: i < 5 ? 1 : 0,
+    importedAt: '',
+    lastReviewedAt: i < 5 ? reviewedTs : undefined,
+  }));
+
+  // With cap=5, all 5 allowance used → queue should be empty, no extra shown
+  const afterFive = getTodayQueue(userProblems, mockProblems, 5, 0, today);
+  assert.equal(afterFive.reviewed, 5, 'should count 5 reviewed today');
+  assert.equal(afterFive.problems.length, 0, 'queue should be empty when cap exhausted');
+  // 3 problems are still unreviewed and due (shown in totalDue)
+  assert.equal(afterFive.totalDue, 3);
+
+  // After clicking "Review 5 more today" (additionalQuota=5), all 3 remaining appear
+  const withMore = getTodayQueue(userProblems, mockProblems, 5, 5, today);
+  assert.equal(withMore.problems.length, 3, 'should show all 3 remaining unreviewed problems');
 });
 
 test('timezone and date math: addDays handles month and leap year boundaries', () => {

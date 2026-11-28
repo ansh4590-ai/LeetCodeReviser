@@ -130,10 +130,14 @@ export function calculateBacklogDays(totalCount: number, reviewsPerDay: number):
 
 /**
  * Compiles the queue of problems for the Today screen.
- * - Filters for items where dueDate <= todayStr
+ * - Filters for items where dueDate <= todayStr AND not yet reviewed today
  * - Sorts with overdue items first (earliest dueDate first)
- * - Limits to `limit` count (default dailyCap + any extra quota requested)
- * - Returns totalDue, reviewedCount, and active queue
+ * - Limits to (dailyCap - reviewedToday + additionalQuota), minimum 0
+ * - Returns totalDue (unreviewed), reviewedCount (today), and active queue
+ *
+ * MEDIUM fix: "reviewed today" items are excluded from the visible queue and
+ * subtracted from the allowance, so completing the 5th review actually empties
+ * the queue without exposing extra items automatically.
  */
 export function getTodayQueue(
   userProblems: UserProblem[],
@@ -147,28 +151,33 @@ export function getTodayQueue(
       ? problemsMap
       : new Map(problemsMap.map(p => [p.id, p]));
 
-  // Count items reviewed today
-  const reviewedToday = userProblems.filter(up => {
-    if (!up.lastReviewedAt) return false;
-    // Check if review timestamp was today in local time
+  // Split into reviewed-today vs not-yet-reviewed-today
+  const reviewedTodaySet = new Set<string>();
+  for (const up of userProblems) {
+    if (!up.lastReviewedAt) continue;
     const reviewedDate = getLocalToday(new Date(up.lastReviewedAt));
-    return reviewedDate === todayStr;
-  }).length;
+    if (reviewedDate === todayStr) {
+      reviewedTodaySet.add(up.id);
+    }
+  }
+  const reviewedToday = reviewedTodaySet.size;
 
-  // Due items: dueDate <= todayStr
-  const dueItems = userProblems.filter(up => up.dueDate <= todayStr);
+  // Due items that have NOT already been reviewed today (dueDate <= todayStr)
+  const dueItems = userProblems.filter(
+    up => up.dueDate <= todayStr && !reviewedTodaySet.has(up.id)
+  );
 
-  // Sort: overdue first (earliest dueDate first)
+  // Sort: overdue first (earliest dueDate first), then by problem id
   dueItems.sort((a, b) => {
     if (a.dueDate !== b.dueDate) {
       return a.dueDate.localeCompare(b.dueDate);
     }
-    // secondary sort: problemId/number
     return a.problemId.localeCompare(b.problemId, undefined, { numeric: true });
   });
 
-  const effectiveCap = dailyCap + additionalQuota;
-  const queuedItems = dueItems.slice(0, effectiveCap);
+  // Remaining allowance = cap - already done today + any extra quota requested
+  const remainingAllowance = Math.max(0, dailyCap - reviewedToday + additionalQuota);
+  const queuedItems = dueItems.slice(0, remainingAllowance);
 
   const mappedQueue = queuedItems.map(up => {
     const prob = probMap.get(up.problemId) || {
@@ -185,7 +194,7 @@ export function getTodayQueue(
     problems: mappedQueue,
     totalDue: dueItems.length,
     reviewed: reviewedToday,
-    dailyCap: effectiveCap,
+    dailyCap: dailyCap + additionalQuota,
   };
 }
 
