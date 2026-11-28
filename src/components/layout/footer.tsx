@@ -16,6 +16,15 @@ export function Footer() {
           <Link href="/landing" className="hover:text-[var(--text-primary)] transition-colors">
             About Reviser
           </Link>
+          <span>•</span>
+          <a
+            href="https://github.com/ansh4590-ai/LeetCodeReviser"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-[var(--text-primary)] transition-colors"
+          >
+            Open source
+          </a>
         </div>
       </div>
     </footer>
