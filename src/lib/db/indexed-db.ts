@@ -392,9 +392,11 @@ export class IndexedDBDataService implements DataService {
 
   async updateSettings(settings: Partial<Settings>): Promise<void> {
     const db = await this.getDB();
-    const current = await this.getSettings();
+    const tx = db.transaction('settings', 'readwrite');
+    const current = (await tx.store.get('current')) || DEFAULT_SETTINGS;
     const updated: Settings = { ...current, ...settings };
-    await db.put('settings', updated, 'current');
+    await tx.store.put(updated, 'current');
+    await tx.done;
   }
 
   // ── Bulk operations ───────────────────────────────────────────────────────

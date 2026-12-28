@@ -181,7 +181,7 @@ export function parseProblems(rawInput: string): ParseResult {
       // Clean up title
       let title = rest.replace(/\s+/g, ' ').trim();
 
-      // If title is empty but we have next line, check next line (ignoring noise/rates/difficulties)
+      // If title is empty but we have next line, check next line (ignoring noise/rates/difficulties/next problem)
       if (!title && i + 1 < rawLines.length) {
         const candidateTitle = stripLeadingMarkers(rawLines[i + 1]);
         if (
@@ -190,7 +190,8 @@ export function parseProblems(rawInput: string): ParseResult {
           !PERCENTAGE_REGEX.test(candidateTitle) &&
           !RELATIVE_DATE_REGEX.test(candidateTitle) &&
           !normalizeDifficulty(candidateTitle) &&
-          !parseStandaloneRateAndDifficulty(candidateTitle)
+          !parseStandaloneRateAndDifficulty(candidateTitle) &&
+          !isNextProblemBoundary(candidateTitle)
         ) {
           title = candidateTitle;
           i++;
@@ -269,6 +270,7 @@ export function parseProblems(rawInput: string): ParseResult {
       const title = rest.trim();
       if (title.length > 1) {
         const slug = titleToSlug(title);
+        if (!slug) continue;
         rawParsed.push({
           title,
           slug,

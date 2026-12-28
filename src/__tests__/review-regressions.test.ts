@@ -14,6 +14,7 @@ import {
   isValidProblemNumber,
   type ExportData,
   type Review,
+  type Settings,
   type UserProblem,
 } from '../lib/types';
 
@@ -36,9 +37,14 @@ function backup(): ExportData {
  * Minimal transactional in-memory IDB harness that mirrors IndexedDB's readwrite
  * serialization, rollback on tx.abort(), and rejected tx.done AbortError semantics.
  */
-function createFakeTransactionalDB(initialUserProblems: UserProblem[], initialReviews: Review[] = []) {
+function createFakeTransactionalDB(
+  initialUserProblems: UserProblem[],
+  initialReviews: Review[] = [],
+  initialSettings: Settings = structuredClone(DEFAULT_SETTINGS)
+) {
   const userProblems = new Map(initialUserProblems.map(u => [u.id, structuredClone(u)]));
   const reviews = new Map(initialReviews.map(r => [r.id, structuredClone(r)]));
+  const settings = new Map<string, Settings>([['current', structuredClone(initialSettings)]]);
   let queue: Promise<void> = Promise.resolve();
   let txSeq = 0;
 
@@ -47,6 +53,7 @@ function createFakeTransactionalDB(initialUserProblems: UserProblem[], initialRe
       return {
         userProblems: Array.from(userProblems.values()),
         reviews: Array.from(reviews.values()),
+        settings: settings.get('current'),
       };
     },
     transaction() {
@@ -59,6 +66,7 @@ function createFakeTransactionalDB(initialUserProblems: UserProblem[], initialRe
 
       const stagedUserProblems = new Map<string, UserProblem>();
       const stagedReviews = new Map<string, Review>();
+      const stagedSettings = new Map<string, Settings>();
       let aborted = false;
       let finished = false;
       let resolveDone!: () => void;
@@ -75,6 +83,7 @@ function createFakeTransactionalDB(initialUserProblems: UserProblem[], initialRe
         if (!err && !aborted) {
           for (const [k, v] of stagedUserProblems) userProblems.set(k, v);
           for (const [k, v] of stagedReviews) reviews.set(k, v);
+          for (const [k, v] of stagedSettings) settings.set(k, v);
           resolveDone();
         } else {
           const abortErr = err ?? Object.assign(new Error(`Transaction ${id} aborted`), { name: 'AbortError' });
@@ -95,17 +104,40 @@ function createFakeTransactionalDB(initialUserProblems: UserProblem[], initialRe
         });
       };
 
+      const settingsStore = {
+        async get(key: string) {
+          await myTurn;
+          if (aborted) throw new Error('Transaction aborted');
+          scheduleAutoCommit();
+          const value = stagedSettings.get(key) ?? settings.get(key);
+          return value ? structuredClone(value) : undefined;
+        },
+        async put(value: Settings, key: string) {
+          await myTurn;
+          if (aborted) throw new Error('Transaction aborted');
+          pendingWrites++;
+          stagedSettings.set(key, structuredClone(value));
+          pendingWrites--;
+          scheduleAutoCommit();
+        },
+      };
+
       return {
         done,
+        store: settingsStore,
         abort() {
           if (finished || aborted) return;
           aborted = true;
           stagedUserProblems.clear();
           stagedReviews.clear();
+          stagedSettings.clear();
           if (commitTimer) clearImmediate(commitTimer);
           finalize();
         },
-        objectStore(name: 'userProblems' | 'reviews') {
+        objectStore(name: 'userProblems' | 'reviews' | 'settings') {
+          if (name === 'settings') {
+            return settingsStore;
+          }
           if (name === 'userProblems') {
             return {
               async get(key: string) {
@@ -349,4 +381,44 @@ test('concurrent IndexedDB rating transactions commit once and abort stale tab w
   } finally {
     process.off('unhandledRejection', onUnhandled);
   }
+});
+
+test('punctuation-only lines like --- are skipped so import -> export -> restore succeeds', () => {
+  const parsed = parse('1. Two Sum Easy\n---\n2. Add Two Numbers Medium');
+  assert.equal(parsed.length, 2);
+  assert.deepEqual(parsed.map(p => [p.number, p.title]), [
+    [1, 'Two Sum'],
+    [2, 'Add Two Numbers'],
+  ]);
+
+  const exported: ExportData = {
+    ...spreadImports(parsed, 5, false, today),
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    reviews: [],
+    settings: structuredClone(DEFAULT_SETTINGS),
+  };
+  assert.doesNotThrow(() => validateBackup(JSON.parse(JSON.stringify(exported))));
+});
+
+test('empty numbered line does not consume the next problem as its title', () => {
+  const parsed = parse('1.\n2. Add Two Numbers Medium');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].number, 2);
+  assert.equal(parsed[0].title, 'Add Two Numbers');
+  assert.equal(parsed[0].difficulty, 'Medium');
+});
+
+test('concurrent settings updates merge inside one transaction without losing either field', async () => {
+  const fakeDb = createFakeTransactionalDB([], [], { ...DEFAULT_SETTINGS, theme: 'light', dailyCap: 5 });
+  const svc = new TestableIndexedDBService(fakeDb);
+
+  await Promise.all([
+    svc.updateSettings({ theme: 'dark' }),
+    svc.updateSettings({ dailyCap: 12 }),
+  ]);
+
+  const saved = fakeDb.getState().settings;
+  assert.equal(saved?.theme, 'dark');
+  assert.equal(saved?.dailyCap, 12);
 });
