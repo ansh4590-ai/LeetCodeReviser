@@ -4,9 +4,10 @@ import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useData } from '@/lib/db/data-context';
 import { INTERVALS } from '@/lib/types';
+import { ProblemNoteEditor } from '@/components/problems/problem-note-editor';
 
 export default function LibraryPage() {
-  const { isReady, problems, userProblems, service, refresh } = useData();
+  const { isReady, problems, userProblems, service, refresh, saveProblemNote } = useData();
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [difficultyFilter, setDifficultyFilter] = useState<string>('all');
@@ -14,9 +15,10 @@ export default function LibraryPage() {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const pageSize = 15;
 
-  // Tag modal / edit state
+  // Tag & note edit state
   const [editingProblemId, setEditingProblemId] = useState<string | null>(null);
   const [newTagInput, setNewTagInput] = useState<string>('');
+  const [noteProblemId, setNoteProblemId] = useState<string | null>(null);
 
   const userProblemsMap = useMemo(() => {
     return new Map(userProblems.map(up => [up.problemId, up]));
@@ -42,7 +44,14 @@ export default function LibraryPage() {
         const matchesTitle = p.title.toLowerCase().includes(q);
         const matchesNumber = p.number ? String(p.number).includes(q) : false;
         const matchesTag = p.topics?.some(t => t.toLowerCase().includes(q));
-        if (!matchesTitle && !matchesNumber && !matchesTag) return false;
+        const up = userProblemsMap.get(p.id);
+        const matchesNote = Boolean(
+          up?.note &&
+            (up.note.intuition.toLowerCase().includes(q) ||
+              up.note.mistakes.toLowerCase().includes(q) ||
+              up.note.complexity.toLowerCase().includes(q))
+        );
+        if (!matchesTitle && !matchesNumber && !matchesTag && !matchesNote) return false;
       }
 
       // Difficulty
@@ -271,9 +280,11 @@ export default function LibraryPage() {
                 paginatedProblems.map(p => {
                   const up = userProblemsMap.get(p.id);
                   const isEditing = editingProblemId === p.id;
+                  const isEditingNote = noteProblemId === p.id;
 
                   return (
-                    <tr key={p.id} className="hover:bg-[var(--bg-surface-low)]/40 transition-colors">
+                    <React.Fragment key={p.id}>
+                    <tr className="hover:bg-[var(--bg-surface-low)]/40 transition-colors">
                       <td className="py-2.5 px-3 font-mono text-[var(--text-muted)]">
                         {p.number ?? '—'}
                       </td>
@@ -370,22 +381,60 @@ export default function LibraryPage() {
                         {up?.reviewCount ?? 0}
                       </td>
                       <td className="py-2.5 px-3 text-right">
-                        <a
-                          href={
-                            p.url ||
-                            (p.number
-                              ? `https://leetcode.com/problemset/?search=${p.number}`
-                              : `https://leetcode.com/problemset/?search=${encodeURIComponent(p.title)}`)
-                          }
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[var(--accent-primary)] hover:underline inline-flex items-center gap-0.5 text-xs"
-                        >
-                          <span>Solve</span>
-                          <span className="material-symbols-outlined text-[13px]">arrow_outward</span>
-                        </a>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {up && (
+                            <button
+                              type="button"
+                              aria-expanded={isEditingNote}
+                              onClick={() =>
+                                setNoteProblemId(prev => (prev === p.id ? null : p.id))
+                              }
+                              className={`inline-flex items-center gap-0.5 text-xs transition-colors ${
+                                up.note
+                                  ? 'text-[var(--accent-primary)] font-medium'
+                                  : 'text-[var(--text-muted)] hover:text-[var(--accent-primary)]'
+                              }`}
+                              title={up.note ? 'View or edit note' : 'Add note'}
+                            >
+                              <span className="material-symbols-outlined text-[14px]">
+                                {up.note ? 'sticky_note_2' : 'note_add'}
+                              </span>
+                              <span>{up.note ? 'Note' : '+ note'}</span>
+                            </button>
+                          )}
+                          <a
+                            href={
+                              p.url ||
+                              (p.number
+                                ? `https://leetcode.com/problemset/?search=${p.number}`
+                                : `https://leetcode.com/problemset/?search=${encodeURIComponent(p.title)}`)
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[var(--accent-primary)] hover:underline inline-flex items-center gap-0.5 text-xs"
+                          >
+                            <span>Solve</span>
+                            <span className="material-symbols-outlined text-[13px]">arrow_outward</span>
+                          </a>
+                        </div>
                       </td>
                     </tr>
+                    {up && isEditingNote && (
+                      <tr className="bg-[var(--bg-surface-low)]/30">
+                        <td colSpan={7} className="px-3 pb-3 pt-1">
+                          <ProblemNoteEditor
+                            key={`${p.id}-${up.note?.updatedAt ?? 'empty'}`}
+                            note={up.note}
+                            onCancel={() => setNoteProblemId(null)}
+                            onSave={async draft => {
+                              await saveProblemNote(p.id, draft);
+                              setNoteProblemId(null);
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })
               ) : (

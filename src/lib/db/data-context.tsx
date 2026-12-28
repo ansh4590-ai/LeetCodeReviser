@@ -5,11 +5,13 @@ import { IndexedDBDataService } from './indexed-db';
 import {
   DataService,
   Problem,
+  ProblemNoteDraft,
   UserProblem,
   Review,
   Settings,
   DEFAULT_SETTINGS,
   Rating,
+  UndoRatingPayload,
   ParsedProblem,
   ExportData,
   ImportResult,
@@ -27,7 +29,9 @@ interface DataContextType {
   reviews: Review[];
   settings: Settings;
   refresh: () => Promise<void>;
-  rateProblem: (userProblem: UserProblem, rating: Rating) => Promise<void>;
+  rateProblem: (userProblem: UserProblem, rating: Rating) => Promise<UndoRatingPayload>;
+  undoRating: (payload: UndoRatingPayload) => Promise<void>;
+  saveProblemNote: (problemId: string, draft: ProblemNoteDraft) => Promise<void>;
   /**
    * Saves imported problems, skipping those that already exist.
    * Returns inserted/skipped counts so the UI can show an informative message.
@@ -102,18 +106,56 @@ export function DataProvider({ children }: { children: ReactNode }) {
    * (refreshing once here so callers never double-refresh), and writes both records.
    */
   const rateProblem = useCallback(
-    async (up: UserProblem, rating: Rating) => {
+    async (up: UserProblem, rating: Rating): Promise<UndoRatingPayload> => {
       try {
-        await service.rateProblemAtomic(up.problemId, rating, getLocalToday(), {
-          reviewCount: up.reviewCount,
-          lastReviewedAt: up.lastReviewedAt,
-        });
+        const { previous, updated, review } = await service.rateProblemAtomic(
+          up.problemId,
+          rating,
+          getLocalToday(),
+          {
+            reviewCount: up.reviewCount,
+            lastReviewedAt: up.lastReviewedAt,
+          }
+        );
+        await refresh();
+        return {
+          problemId: up.problemId,
+          rating,
+          previous,
+          applied: {
+            reviewCount: updated.reviewCount,
+            lastReviewedAt: updated.lastReviewedAt,
+          },
+          reviewId: review.id,
+        };
       } catch (err) {
         if (err instanceof StaleRatingError) {
           await refresh();
         }
         throw err;
       }
+    },
+    [service, refresh]
+  );
+
+  const undoRating = useCallback(
+    async (payload: UndoRatingPayload): Promise<void> => {
+      try {
+        await service.undoRatingAtomic(payload);
+      } catch (err) {
+        if (err instanceof StaleRatingError) {
+          await refresh();
+        }
+        throw err;
+      }
+      await refresh();
+    },
+    [service, refresh]
+  );
+
+  const saveProblemNote = useCallback(
+    async (problemId: string, draft: ProblemNoteDraft): Promise<void> => {
+      await service.updateProblemNote(problemId, draft);
       await refresh();
     },
     [service, refresh]
@@ -169,6 +211,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         settings,
         refresh,
         rateProblem,
+        undoRating,
+        saveProblemNote,
         saveImports,
         updateSettings: handleUpdateSettings,
         exportBackup,

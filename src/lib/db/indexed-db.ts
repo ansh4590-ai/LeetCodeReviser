@@ -6,13 +6,18 @@ import {
   ImportOptions,
   ImportResult,
   Problem,
+  ProblemNote,
+  ProblemNoteDraft,
   UserProblem,
   Review,
   Rating,
   RatingSnapshot,
+  UndoRatingPayload,
   Settings,
   DEFAULT_SETTINGS,
   INTERVALS,
+  MAX_NOTE_TEXT_LENGTH,
+  MAX_COMPLEXITY_LENGTH,
   ExportData,
   StaleRatingError,
   LegacyDailyCapError,
@@ -89,6 +94,20 @@ function isValidProblem(p: unknown): p is Problem {
   );
 }
 
+function isValidProblemNote(n: unknown): n is ProblemNote {
+  if (!n || typeof n !== 'object' || Array.isArray(n)) return false;
+  const o = n as Record<string, unknown>;
+  return (
+    typeof o.intuition === 'string' &&
+    o.intuition.length <= MAX_NOTE_TEXT_LENGTH &&
+    typeof o.mistakes === 'string' &&
+    o.mistakes.length <= MAX_NOTE_TEXT_LENGTH &&
+    typeof o.complexity === 'string' &&
+    o.complexity.length <= MAX_COMPLEXITY_LENGTH &&
+    validTime(o.updatedAt)
+  );
+}
+
 function isValidUserProblem(u: unknown): u is UserProblem {
   if (!u || typeof u !== 'object') return false;
   const o = u as Record<string, unknown>;
@@ -102,7 +121,8 @@ function isValidUserProblem(u: unknown): u is UserProblem {
     Number(o.reviewCount) >= 0 &&
     validTime(o.importedAt) &&
     (o.lastRating === undefined || validRating(o.lastRating)) &&
-    (o.lastReviewedAt === undefined || validTime(o.lastReviewedAt))
+    (o.lastReviewedAt === undefined || validTime(o.lastReviewedAt)) &&
+    (o.note === undefined || isValidProblemNote(o.note))
   );
 }
 
@@ -330,7 +350,7 @@ export class IndexedDBDataService implements DataService {
     rating: Rating,
     todayStr: string,
     expected: RatingSnapshot
-  ): Promise<{ updated: UserProblem; review: Review }> {
+  ): Promise<{ previous: UndoRatingPayload['previous']; updated: UserProblem; review: Review }> {
     const db = await this.getDB();
     const tx = db.transaction(['userProblems', 'reviews'], 'readwrite');
     // Attach rejection handler immediately so calling tx.abort() never triggers an unhandled AbortError.
@@ -350,6 +370,14 @@ export class IndexedDBDataService implements DataService {
       await donePromise;
       throw new StaleRatingError('This problem was already rated in another tab.');
     }
+
+    const previous: UndoRatingPayload['previous'] = {
+      step: current.step,
+      dueDate: current.dueDate,
+      reviewCount: current.reviewCount,
+      ...(current.lastRating !== undefined ? { lastRating: current.lastRating } : {}),
+      ...(current.lastReviewedAt !== undefined ? { lastReviewedAt: current.lastReviewedAt } : {}),
+    };
 
     const updated = applyRating(current, rating, todayStr);
     const review: Review = {
@@ -379,7 +407,129 @@ export class IndexedDBDataService implements DataService {
       throw commitErr;
     }
 
-    return { updated, review };
+    return { previous, updated, review };
+  }
+
+  /**
+   * Atomically reverts a problem's scheduling fields and removes its Review entry.
+   * Rejects with StaleRatingError if another change occurred in the meantime, and
+   * preserves any note added or edited after the rating.
+   */
+  async undoRatingAtomic(payload: UndoRatingPayload): Promise<UserProblem> {
+    const db = await this.getDB();
+    const tx = db.transaction(['userProblems', 'reviews'], 'readwrite');
+    const donePromise = tx.done.catch(err => err);
+
+    const userStore = tx.objectStore('userProblems');
+    const reviewStore = tx.objectStore('reviews');
+
+    const [current, existingReview] = await Promise.all([
+      userStore.get(payload.problemId),
+      reviewStore.get(payload.reviewId),
+    ]);
+
+    if (!current || !existingReview || !isSnapshotCurrent(current, payload.applied)) {
+      tx.abort();
+      await donePromise;
+      throw new StaleRatingError('Cannot undo because this problem was updated since that rating.');
+    }
+
+    const restored: UserProblem = {
+      ...current,
+      step: payload.previous.step,
+      dueDate: payload.previous.dueDate,
+      reviewCount: payload.previous.reviewCount,
+    };
+    if (payload.previous.lastRating !== undefined) {
+      restored.lastRating = payload.previous.lastRating;
+    } else {
+      delete restored.lastRating;
+    }
+    if (payload.previous.lastReviewedAt !== undefined) {
+      restored.lastReviewedAt = payload.previous.lastReviewedAt;
+    } else {
+      delete restored.lastReviewedAt;
+    }
+
+    try {
+      await userStore.put(restored);
+      await reviewStore.delete(payload.reviewId);
+    } catch (writeErr) {
+      try {
+        tx.abort();
+      } catch {
+        // Transaction may already be aborted by IndexedDB.
+      }
+      await donePromise;
+      throw writeErr;
+    }
+
+    const commitErr = await donePromise;
+    if (commitErr) {
+      throw commitErr;
+    }
+
+    return restored;
+  }
+
+  /**
+   * Saves or clears a problem's note in one readwrite transaction without touching
+   * any scheduling fields.
+   */
+  async updateProblemNote(problemId: string, draft: ProblemNoteDraft): Promise<UserProblem> {
+    const intuition = draft.intuition.trim();
+    const mistakes = draft.mistakes.trim();
+    const complexity = draft.complexity.trim();
+
+    if (
+      intuition.length > MAX_NOTE_TEXT_LENGTH ||
+      mistakes.length > MAX_NOTE_TEXT_LENGTH ||
+      complexity.length > MAX_COMPLEXITY_LENGTH
+    ) {
+      throw new Error('Note text exceeds the maximum allowed length.');
+    }
+
+    const db = await this.getDB();
+    const tx = db.transaction('userProblems', 'readwrite');
+    const donePromise = tx.done.catch(err => err);
+
+    const current = await tx.store.get(problemId);
+    if (!current) {
+      tx.abort();
+      await donePromise;
+      throw new Error('This problem is no longer in your library.');
+    }
+
+    const updated: UserProblem = { ...current };
+    if (!intuition && !mistakes && !complexity) {
+      delete updated.note;
+    } else {
+      updated.note = {
+        intuition,
+        mistakes,
+        complexity,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    try {
+      await tx.store.put(updated);
+    } catch (writeErr) {
+      try {
+        tx.abort();
+      } catch {
+        // Transaction may already be aborted by IndexedDB.
+      }
+      await donePromise;
+      throw writeErr;
+    }
+
+    const commitErr = await donePromise;
+    if (commitErr) {
+      throw commitErr;
+    }
+
+    return updated;
   }
 
   // ── Settings ──────────────────────────────────────────────────────────────

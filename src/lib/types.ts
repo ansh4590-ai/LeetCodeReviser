@@ -16,6 +16,18 @@ export interface Problem {
   url?: string; // direct leetcode URL if known
 }
 
+export const MAX_NOTE_TEXT_LENGTH = 10_000;
+export const MAX_COMPLEXITY_LENGTH = 200;
+
+export interface ProblemNote {
+  intuition: string;
+  mistakes: string;
+  complexity: string;
+  updatedAt: string; // ISO datetime
+}
+
+export type ProblemNoteDraft = Pick<ProblemNote, 'intuition' | 'mistakes' | 'complexity'>;
+
 export interface UserProblem {
   id: string; // matches Problem.id
   problemId: string;
@@ -25,6 +37,7 @@ export interface UserProblem {
   lastRating?: Rating;
   lastReviewedAt?: string; // ISO datetime
   importedAt: string; // ISO datetime
+  note?: ProblemNote;
 }
 
 export interface Review {
@@ -82,10 +95,22 @@ export function isValidProblemNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-/** Optimistic concurrency snapshot checked inside IndexedDB before recording a rating. */
+/** Optimistic concurrency snapshot checked inside IndexedDB before recording or undoing a rating. */
 export interface RatingSnapshot {
   reviewCount: number;
   lastReviewedAt?: string;
+}
+
+/** Snapshot captured when a rating succeeds so Undo can atomically roll it back without touching notes. */
+export interface UndoRatingPayload {
+  problemId: string;
+  rating: Rating;
+  previous: Pick<
+    UserProblem,
+    'step' | 'dueDate' | 'reviewCount' | 'lastRating' | 'lastReviewedAt'
+  >;
+  applied: RatingSnapshot;
+  reviewId: string;
 }
 
 /** Thrown when another tab modified a problem's schedule before a rating transaction committed. */
@@ -132,7 +157,17 @@ export interface DataService {
     rating: Rating,
     todayStr: string,
     expected: RatingSnapshot
-  ): Promise<{ updated: UserProblem; review: Review }>;
+  ): Promise<{ previous: UndoRatingPayload['previous']; updated: UserProblem; review: Review }>;
+  /**
+   * Atomically restores scheduling fields and deletes the Review log entry created by
+   * the rating, while preserving any problem note edited after the rating.
+   */
+  undoRatingAtomic(payload: UndoRatingPayload): Promise<UserProblem>;
+  /**
+   * Updates or clears the problem note inside one readwrite transaction without
+   * modifying scheduling state (step, dueDate, reviewCount, lastRating, lastReviewedAt).
+   */
+  updateProblemNote(problemId: string, draft: ProblemNoteDraft): Promise<UserProblem>;
 
   // Settings
   getSettings(): Promise<Settings>;

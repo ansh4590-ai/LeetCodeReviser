@@ -1,18 +1,63 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useData } from '@/lib/db/data-context';
 import { getTodayQueue, getIntervalLabel, getLocalToday } from '@/lib/scheduler';
-import { Rating, UserProblem, StaleRatingError } from '@/lib/types';
+import {
+  Rating,
+  UserProblem,
+  UndoRatingPayload,
+  StaleRatingError,
+} from '@/lib/types';
+import { ProblemNoteEditor } from '@/components/problems/problem-note-editor';
+
+const UNDO_TIMEOUT_MS = 8000;
+
+interface PendingUndo extends UndoRatingPayload {
+  title: string;
+}
 
 export default function TodayPage() {
-  const { isReady, storageError, retryLoad, userProblems, problems, settings, rateProblem } = useData();
+  const {
+    isReady,
+    storageError,
+    retryLoad,
+    userProblems,
+    problems,
+    settings,
+    rateProblem,
+    undoRating,
+    saveProblemNote,
+  } = useData();
 
   // Additional quota requested for today via "Review 5 more today"
   const [additionalQuota, setAdditionalQuota] = useState<number>(0);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [ratingInProgress, setRatingInProgress] = useState<string | null>(null);
+  const [undoInProgress, setUndoInProgress] = useState<boolean>(false);
+  const [pendingUndo, setPendingUndo] = useState<PendingUndo | null>(null);
+  const [expandedNoteId, setExpandedNoteId] = useState<string | null>(null);
+
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearUndoTimer = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissUndo = useCallback(() => {
+    clearUndoTimer();
+    setPendingUndo(null);
+  }, [clearUndoTimer]);
+
+  useEffect(() => {
+    return () => {
+      clearUndoTimer();
+    };
+  }, [clearUndoTimer]);
 
   const problemsMap = useMemo(() => {
     return new Map(problems.map(p => [p.id, p]));
@@ -35,11 +80,20 @@ export default function TodayPage() {
 
   const handleRate = useCallback(
     async (rating: Rating, target: UserProblem | undefined = activeProblem) => {
-      if (!target || ratingInProgress) return;
+      if (!target || ratingInProgress || undoInProgress) return;
       setRatingInProgress(target.problemId);
       setSaveError(null);
       try {
-        await rateProblem(target, rating);
+        const undoPayload = await rateProblem(target, rating);
+        const prob = problemsMap.get(target.problemId);
+        const label = prob ? `${prob.number ? `${prob.number}. ` : ''}${prob.title}` : `Problem ${target.problemId}`;
+        clearUndoTimer();
+        setPendingUndo({ ...undoPayload, title: label });
+        undoTimerRef.current = setTimeout(() => {
+          undoTimerRef.current = null;
+          setPendingUndo(null);
+        }, UNDO_TIMEOUT_MS);
+        setExpandedNoteId(prev => (prev === target.problemId ? null : prev));
       } catch (err) {
         if (err instanceof StaleRatingError) {
           // DataProvider already refreshed once for stale ratings.
@@ -51,8 +105,29 @@ export default function TodayPage() {
         setRatingInProgress(null);
       }
     },
-    [activeProblem, ratingInProgress, rateProblem]
+    [activeProblem, ratingInProgress, undoInProgress, rateProblem, problemsMap, clearUndoTimer]
   );
+
+  const handleUndo = useCallback(async () => {
+    if (!pendingUndo || undoInProgress || ratingInProgress) return;
+    const snapshot = pendingUndo;
+    clearUndoTimer();
+    setUndoInProgress(true);
+    setSaveError(null);
+    try {
+      await undoRating(snapshot);
+      setPendingUndo(null);
+    } catch (err) {
+      setPendingUndo(null);
+      if (err instanceof StaleRatingError) {
+        setSaveError(err.message);
+      } else {
+        setSaveError('Could not undo the last rating. Please try again.');
+      }
+    } finally {
+      setUndoInProgress(false);
+    }
+  }, [pendingUndo, undoInProgress, ratingInProgress, clearUndoTimer, undoRating]);
 
   // Keyboard shortcuts 1, 2, 3 (with rule 11: do not fire while typing in an input/textarea)
   useEffect(() => {
@@ -198,6 +273,37 @@ export default function TodayPage() {
         </div>
       )}
 
+      {pendingUndo && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--accent-primary)]/40 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <span className="text-[var(--text-primary)]">
+            Rated <strong>{pendingUndo.title}</strong> as{' '}
+            <strong className="capitalize">{pendingUndo.rating}</strong>.
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoInProgress || ratingInProgress !== null}
+              className="px-3 py-1 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white font-semibold transition-colors disabled:opacity-50"
+            >
+              {undoInProgress ? 'Undoing...' : 'Undo'}
+            </button>
+            <button
+              type="button"
+              onClick={dismissUndo}
+              disabled={undoInProgress}
+              className="px-2 py-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors disabled:opacity-50"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {saveError && (
         <p role="alert" className="text-sm text-red-600 dark:text-red-400">
           {saveError}
@@ -306,29 +412,65 @@ export default function TodayPage() {
                   </a>
                 </div>
 
+                {/* Collapsible Problem Note */}
+                <div className="mt-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      aria-expanded={expandedNoteId === up.problemId}
+                      onClick={() =>
+                        setExpandedNoteId(prev => (prev === up.problemId ? null : up.problemId))
+                      }
+                      className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">
+                        {up.note ? 'sticky_note_2' : 'note_add'}
+                      </span>
+                      <span>{up.note ? 'Notes' : 'Add note'}</span>
+                      {up.note?.complexity && expandedNoteId !== up.problemId && (
+                        <span className="font-mono text-[11px] text-[var(--text-subtle)]">
+                          ({up.note.complexity})
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  {expandedNoteId === up.problemId && (
+                    <ProblemNoteEditor
+                      key={`${up.problemId}-${up.note?.updatedAt ?? 'empty'}`}
+                      note={up.note}
+                      onCancel={() => setExpandedNoteId(null)}
+                      onSave={async draft => {
+                        await saveProblemNote(up.problemId, draft);
+                        setExpandedNoteId(null);
+                      }}
+                    />
+                  )}
+                </div>
+
                 {/* Rating buttons */}
-                <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]/30">
+                <div className="flex items-center justify-between gap-3 pt-3 mt-3 border-t border-[var(--border-hairline)]/30">
                   <div className="flex items-center gap-2 w-full sm:w-auto">
                     <button
                       onClick={() => handleRate('forgot', up)}
-                      disabled={ratingInProgress !== null}
-                      className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-red-500/10 text-[var(--text-primary)] hover:text-red-600 dark:hover:text-red-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors"
+                      disabled={ratingInProgress !== null || undoInProgress}
+                      className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-red-500/10 text-[var(--text-primary)] hover:text-red-600 dark:hover:text-red-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors disabled:opacity-50"
                       title="Forgot (Shortcut: 1)"
                     >
                       {getIntervalLabel(up.step, 'forgot')}
                     </button>
                     <button
                       onClick={() => handleRate('hard', up)}
-                      disabled={ratingInProgress !== null}
-                      className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-amber-500/10 text-[var(--text-primary)] hover:text-amber-600 dark:hover:text-amber-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors"
+                      disabled={ratingInProgress !== null || undoInProgress}
+                      className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-amber-500/10 text-[var(--text-primary)] hover:text-amber-600 dark:hover:text-amber-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors disabled:opacity-50"
                       title="Hard (Shortcut: 2)"
                     >
                       {getIntervalLabel(up.step, 'hard')}
                     </button>
                     <button
                       onClick={() => handleRate('easy', up)}
-                      disabled={ratingInProgress !== null}
-                      className="flex-1 sm:flex-initial px-4 py-1.5 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium transition-colors shadow-xs"
+                      disabled={ratingInProgress !== null || undoInProgress}
+                      className="flex-1 sm:flex-initial px-4 py-1.5 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium transition-colors shadow-xs disabled:opacity-50"
                       title="Easy (Shortcut: 3)"
                     >
                       {getIntervalLabel(up.step, 'easy')}
