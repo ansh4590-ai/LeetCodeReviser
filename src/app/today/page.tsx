@@ -4,13 +4,14 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { useData } from '@/lib/db/data-context';
 import { getTodayQueue, getIntervalLabel, getLocalToday } from '@/lib/scheduler';
-import { Rating, UserProblem } from '@/lib/types';
+import { Rating, UserProblem, StaleRatingError } from '@/lib/types';
 
 export default function TodayPage() {
   const { isReady, storageError, retryLoad, userProblems, problems, settings, rateProblem } = useData();
 
   // Additional quota requested for today via "Review 5 more today"
   const [additionalQuota, setAdditionalQuota] = useState<number>(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [ratingInProgress, setRatingInProgress] = useState<string | null>(null);
 
   const problemsMap = useMemo(() => {
@@ -33,11 +34,19 @@ export default function TodayPage() {
     | undefined;
 
   const handleRate = useCallback(
-    async (rating: Rating) => {
-      if (!activeProblem || ratingInProgress) return;
-      setRatingInProgress(activeProblem.problemId);
+    async (rating: Rating, target: UserProblem | undefined = activeProblem) => {
+      if (!target || ratingInProgress) return;
+      setRatingInProgress(target.problemId);
+      setSaveError(null);
       try {
-        await rateProblem(activeProblem, rating);
+        await rateProblem(target, rating);
+      } catch (err) {
+        if (err instanceof StaleRatingError) {
+          // DataProvider already refreshed once for stale ratings.
+          setSaveError(`${err.message} Your queue has been refreshed.`);
+        } else {
+          setSaveError('Could not save your rating. Please try again.');
+        }
       } finally {
         setRatingInProgress(null);
       }
@@ -48,7 +57,7 @@ export default function TodayPage() {
   // Keyboard shortcuts 1, 2, 3 (with rule 11: do not fire while typing in an input/textarea)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Rule 11 check:
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
       const activeEl = document.activeElement;
       if (
         activeEl &&
@@ -189,6 +198,11 @@ export default function TodayPage() {
         </div>
       )}
 
+      {saveError && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {saveError}
+        </p>
+      )}
       {/* Active Queue or All Caught Up State */}
       {queue.problems.length > 0 ? (
         <div className="space-y-4">
@@ -296,7 +310,7 @@ export default function TodayPage() {
                 <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]/30">
                   <div className="flex items-center gap-2 w-full sm:w-auto">
                     <button
-                      onClick={() => handleRate('forgot')}
+                      onClick={() => handleRate('forgot', up)}
                       disabled={ratingInProgress !== null}
                       className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-red-500/10 text-[var(--text-primary)] hover:text-red-600 dark:hover:text-red-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors"
                       title="Forgot (Shortcut: 1)"
@@ -304,7 +318,7 @@ export default function TodayPage() {
                       {getIntervalLabel(up.step, 'forgot')}
                     </button>
                     <button
-                      onClick={() => handleRate('hard')}
+                      onClick={() => handleRate('hard', up)}
                       disabled={ratingInProgress !== null}
                       className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-amber-500/10 text-[var(--text-primary)] hover:text-amber-600 dark:hover:text-amber-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors"
                       title="Hard (Shortcut: 2)"
@@ -312,7 +326,7 @@ export default function TodayPage() {
                       {getIntervalLabel(up.step, 'hard')}
                     </button>
                     <button
-                      onClick={() => handleRate('easy')}
+                      onClick={() => handleRate('easy', up)}
                       disabled={ratingInProgress !== null}
                       className="flex-1 sm:flex-initial px-4 py-1.5 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium transition-colors shadow-xs"
                       title="Easy (Shortcut: 3)"
@@ -321,9 +335,11 @@ export default function TodayPage() {
                     </button>
                   </div>
 
-                  <span className="text-[11px] text-[var(--text-subtle)] hidden sm:inline">
-                    Shortcuts: <strong>1</strong> • <strong>2</strong> • <strong>3</strong>
-                  </span>
+                  {isFirst && (
+                    <span className="text-[11px] text-[var(--text-subtle)] hidden sm:inline">
+                      Shortcuts: <strong>1</strong> • <strong>2</strong> • <strong>3</strong>
+                    </span>
+                  )}
                 </div>
               </article>
             );
@@ -336,7 +352,7 @@ export default function TodayPage() {
             <span className="material-symbols-outlined text-[28px]">check_circle</span>
           </div>
           <h2 className="text-xl font-semibold text-[var(--text-primary)] mb-2">
-            Nothing due today. Well done!
+            {queue.totalDue ? 'Daily goal reached!' : 'Nothing due today. Well done!'}
           </h2>
           <p className="text-xs text-[var(--text-muted)] max-w-md mb-6 leading-relaxed">
             You have cleared today&apos;s active revision workload. Take a break, come back tomorrow, or explore your upcoming retention schedule.

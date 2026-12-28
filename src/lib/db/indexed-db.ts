@@ -1,13 +1,25 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
+import { applyRating, selectNewProblems, spreadImports, isSnapshotCurrent } from '../scheduler';
 import {
   DataService,
+  ParsedProblem,
+  ImportOptions,
+  ImportResult,
   Problem,
   UserProblem,
   Review,
+  Rating,
+  RatingSnapshot,
   Settings,
   DEFAULT_SETTINGS,
+  INTERVALS,
   ExportData,
+  StaleRatingError,
+  LegacyDailyCapError,
+  isValidProblemNumber,
 } from '../types';
+
+export { StaleRatingError, LegacyDailyCapError };
 
 interface ReviserDB extends DBSchema {
   problems: {
@@ -36,10 +48,45 @@ const DB_VERSION = 1;
 
 // ─── Validation helpers ──────────────────────────────────────────────────────
 
+function validDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function validTime(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value[10] === 'T' &&
+    validDate(value.slice(0, 10)) &&
+    Number.isFinite(Date.parse(value))
+  );
+}
+
+function validStep(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < INTERVALS.length;
+}
+
+function validRating(value: unknown): value is Rating {
+  return value === 'easy' || value === 'hard' || value === 'forgot';
+}
+
 function isValidProblem(p: unknown): p is Problem {
   if (!p || typeof p !== 'object') return false;
   const o = p as Record<string, unknown>;
-  return typeof o.id === 'string' && typeof o.title === 'string';
+  return (
+    typeof o.id === 'string' &&
+    !!o.id.trim() &&
+    typeof o.title === 'string' &&
+    !!o.title.trim() &&
+    (o.number === undefined || isValidProblemNumber(o.number)) &&
+    (o.slug === undefined || (typeof o.slug === 'string' && !!o.slug.trim())) &&
+    (o.url === undefined ||
+      (typeof o.url === 'string' && /^https:\/\/(www\.)?leetcode\.com\//i.test(o.url))) &&
+    (o.difficulty === undefined ||
+      (typeof o.difficulty === 'string' && ['Easy', 'Medium', 'Hard'].includes(o.difficulty))) &&
+    (o.topics === undefined || (Array.isArray(o.topics) && o.topics.every(t => typeof t === 'string')))
+  );
 }
 
 function isValidUserProblem(u: unknown): u is UserProblem {
@@ -48,10 +95,14 @@ function isValidUserProblem(u: unknown): u is UserProblem {
   return (
     typeof o.id === 'string' &&
     typeof o.problemId === 'string' &&
-    typeof o.step === 'number' &&
-    typeof o.dueDate === 'string' &&
-    typeof o.reviewCount === 'number' &&
-    typeof o.importedAt === 'string'
+    o.id === o.problemId &&
+    validStep(o.step) &&
+    validDate(o.dueDate) &&
+    Number.isSafeInteger(o.reviewCount) &&
+    Number(o.reviewCount) >= 0 &&
+    validTime(o.importedAt) &&
+    (o.lastRating === undefined || validRating(o.lastRating)) &&
+    (o.lastReviewedAt === undefined || validTime(o.lastReviewedAt))
   );
 }
 
@@ -61,14 +112,23 @@ function isValidReview(r: unknown): r is Review {
   return (
     typeof o.id === 'string' &&
     typeof o.problemId === 'string' &&
-    typeof o.rating === 'string' &&
-    typeof o.previousStep === 'number' &&
-    typeof o.newStep === 'number' &&
-    typeof o.reviewedAt === 'string'
+    !!o.id.trim() &&
+    validRating(o.rating) &&
+    validStep(o.previousStep) &&
+    validStep(o.newStep) &&
+    validTime(o.reviewedAt)
   );
 }
 
-function validateBackup(data: unknown): asserts data is ExportData {
+export interface ValidateBackupOptions {
+  /** When true, permits safe-integer settings.dailyCap > 50 so callers can offer an explicit correction. */
+  allowLegacyDailyCap?: boolean;
+}
+
+export function validateBackup(
+  data: unknown,
+  options: ValidateBackupOptions = {}
+): asserts data is ExportData {
   if (!data || typeof data !== 'object') {
     throw new Error('Backup file is not a valid JSON object.');
   }
@@ -89,23 +149,76 @@ function validateBackup(data: unknown): asserts data is ExportData {
     throw new Error('Backup is missing the "reviews" array.');
   }
 
-  // Validate every record so a corrupt file is caught before we wipe anything
-  const badProblem = (d.problems as unknown[]).findIndex(p => !isValidProblem(p));
-  if (badProblem !== -1) {
-    throw new Error(`"problems[${badProblem}]" is missing required fields (id, title).`);
+  const settings = d.settings as Partial<Settings> | undefined;
+  const hasValidCapBase =
+    !!settings &&
+    typeof settings.dailyCap === 'number' &&
+    Number.isSafeInteger(settings.dailyCap) &&
+    settings.dailyCap >= 1;
+
+  if (
+    !settings ||
+    !hasValidCapBase ||
+    !['system', 'dark', 'light'].includes(settings.theme ?? '') ||
+    !Array.isArray(settings.intervals) ||
+    settings.intervals.length !== INTERVALS.length ||
+    !settings.intervals.every(n => Number.isSafeInteger(n) && n > 0)
+  ) {
+    throw new Error('Invalid settings. Check the daily quota (1–50), theme and intervals.');
   }
-  const badUp = (d.userProblems as unknown[]).findIndex(u => !isValidUserProblem(u));
+
+  // Validate all records and references first so corrupt backups never trigger the legacy-quota correction prompt.
+  const badProblem = d.problems.findIndex(p => !isValidProblem(p));
+  if (badProblem !== -1) {
+    throw new Error(`"problems[${badProblem}]" has invalid problem data.`);
+  }
+  const badUp = d.userProblems.findIndex(u => !isValidUserProblem(u));
   if (badUp !== -1) {
     throw new Error(
-      `"userProblems[${badUp}]" is missing required fields (id, problemId, step, dueDate, reviewCount, importedAt).`
+      `"userProblems[${badUp}]" has invalid schedule data. Check the step (0–6), dates and review count.`
     );
   }
-  const badRev = (d.reviews as unknown[]).findIndex(r => !isValidReview(r));
+  const badRev = d.reviews.findIndex(r => !isValidReview(r));
   if (badRev !== -1) {
-    throw new Error(
-      `"reviews[${badRev}]" is missing required fields (id, problemId, rating, previousStep, newStep, reviewedAt).`
-    );
+    throw new Error(`"reviews[${badRev}]" has invalid review data.`);
   }
+  const ids = new Set(d.problems.map((p: Problem) => p.id));
+  const scheduled = new Set(d.userProblems.map((u: UserProblem) => u.problemId));
+  if (
+    ids.size !== d.problems.length ||
+    scheduled.size !== d.userProblems.length ||
+    new Set(d.reviews.map((r: Review) => r.id)).size !== d.reviews.length
+  ) {
+    throw new Error('Duplicate record IDs in backup.');
+  }
+  if (
+    scheduled.size !== ids.size ||
+    d.userProblems.some((u: UserProblem) => !ids.has(u.problemId)) ||
+    d.reviews.some((r: Review) => !ids.has(r.problemId))
+  ) {
+    throw new Error('The backup contains a missing problem or schedule.');
+  }
+
+  if (settings.dailyCap! > 50 && !options.allowLegacyDailyCap) {
+    throw new LegacyDailyCapError(settings.dailyCap!);
+  }
+}
+
+/**
+ * Clamps an otherwise-valid legacy backup's dailyCap (> 50) to 50 and strictly
+ * revalidates the corrected copy under default rules before it can be restored.
+ */
+export function clampLegacyDailyCapAndValidate(data: unknown): ExportData {
+  validateBackup(data, { allowLegacyDailyCap: true });
+  const corrected: ExportData = {
+    ...data,
+    settings: {
+      ...data.settings,
+      dailyCap: Math.min(50, data.settings.dailyCap),
+    },
+  };
+  validateBackup(corrected);
+  return corrected;
 }
 
 // ─── Service ─────────────────────────────────────────────────────────────────
@@ -113,7 +226,7 @@ function validateBackup(data: unknown): asserts data is ExportData {
 export class IndexedDBDataService implements DataService {
   private dbPromise: Promise<IDBPDatabase<ReviserDB>> | null = null;
 
-  private async getDB(): Promise<IDBPDatabase<ReviserDB>> {
+  protected async getDB(): Promise<IDBPDatabase<ReviserDB>> {
     if (typeof window === 'undefined') {
       throw new Error('IndexedDB is only accessible in the browser');
     }
@@ -208,15 +321,65 @@ export class IndexedDBDataService implements DataService {
   }
 
   /**
-   * HIGH: Write updated schedule AND the review log entry in one transaction
-   * so neither can succeed without the other.
+   * Reads the latest schedule inside a single readwrite transaction, rejects stale
+   * ratings with StaleRatingError (handling tx.done rejection cleanly so abort never
+   * leaks an unhandled AbortError), and atomically writes schedule + review log.
    */
-  async rateProblemAtomic(updated: UserProblem, review: Review): Promise<void> {
+  async rateProblemAtomic(
+    problemId: string,
+    rating: Rating,
+    todayStr: string,
+    expected: RatingSnapshot
+  ): Promise<{ updated: UserProblem; review: Review }> {
     const db = await this.getDB();
     const tx = db.transaction(['userProblems', 'reviews'], 'readwrite');
-    await tx.objectStore('userProblems').put(updated);
-    await tx.objectStore('reviews').put(review);
-    await tx.done;
+    // Attach rejection handler immediately so calling tx.abort() never triggers an unhandled AbortError.
+    const donePromise = tx.done.catch(err => err);
+
+    const userStore = tx.objectStore('userProblems');
+    const current = await userStore.get(problemId);
+
+    if (!current) {
+      tx.abort();
+      await donePromise;
+      throw new StaleRatingError('This problem is no longer in your library.');
+    }
+
+    if (!isSnapshotCurrent(current, expected)) {
+      tx.abort();
+      await donePromise;
+      throw new StaleRatingError('This problem was already rated in another tab.');
+    }
+
+    const updated = applyRating(current, rating, todayStr);
+    const review: Review = {
+      id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      problemId: current.problemId,
+      rating,
+      previousStep: current.step,
+      newStep: updated.step,
+      reviewedAt: new Date().toISOString(),
+    };
+
+    try {
+      await userStore.put(updated);
+      await tx.objectStore('reviews').add(review);
+    } catch (writeErr) {
+      try {
+        tx.abort();
+      } catch {
+        // Transaction may already be aborted by IndexedDB.
+      }
+      await donePromise;
+      throw writeErr;
+    }
+
+    const commitErr = await donePromise;
+    if (commitErr) {
+      throw commitErr;
+    }
+
+    return { updated, review };
   }
 
   // ── Settings ──────────────────────────────────────────────────────────────
@@ -260,13 +423,10 @@ export class IndexedDBDataService implements DataService {
   }
 
   /**
-   * HIGH: Validates every record in the backup BEFORE clearing anything.
+   * Validates every record in the backup BEFORE clearing anything.
    * If validation fails, existing data is left completely untouched.
-   * Only after successful validation does it open a write transaction.
    */
   async importAllData(data: ExportData): Promise<void> {
-    // This throws with a descriptive message if anything is wrong.
-    // No write has happened yet, so existing data is safe.
     validateBackup(data);
 
     const db = await this.getDB();
@@ -293,38 +453,23 @@ export class IndexedDBDataService implements DataService {
     await tx.done;
   }
 
-  /**
-   * HIGH: Insert only NEW problems. Problems whose id already exists in
-   * userProblems are skipped so existing schedules and history are preserved.
-   * All inserts happen in one transaction.
-   */
-  async insertNewProblems(
-    problems: Problem[],
-    userProblems: UserProblem[]
-  ): Promise<{ inserted: number; skipped: number }> {
+  async insertNewProblems(parsed: ParsedProblem[], options: ImportOptions): Promise<ImportResult> {
     const db = await this.getDB();
-
-    // Read existing ids outside the write transaction (read-only is cheaper)
-    const existingIds = new Set((await db.getAll('userProblems')).map(u => u.id));
-
-    const newProblems = problems.filter(p => !existingIds.has(p.id));
-    const newUserProblems = userProblems.filter(u => !existingIds.has(u.id));
-    const skipped = userProblems.length - newUserProblems.length;
-
-    if (newProblems.length === 0) {
-      return { inserted: 0, skipped };
-    }
-
     const tx = db.transaction(['problems', 'userProblems'], 'readwrite');
-    for (const p of newProblems) {
-      await tx.objectStore('problems').put(p);
-    }
-    for (const u of newUserProblems) {
-      await tx.objectStore('userProblems').put(u);
-    }
-    await tx.done;
-
-    return { inserted: newUserProblems.length, skipped };
+    const library = tx.objectStore('problems');
+    const schedules = tx.objectStore('userProblems');
+    const fresh = selectNewProblems(parsed, await library.getAll());
+    const { problems, userProblems } = spreadImports(
+      fresh,
+      options.reviewsPerDay,
+      options.newestFirst
+    );
+    await Promise.all([
+      ...problems.map(p => library.add(p)),
+      ...userProblems.map(u => schedules.add(u)),
+      tx.done,
+    ]);
+    return { inserted: fresh.length, skipped: parsed.length - fresh.length };
   }
 
   async deleteAllData(): Promise<void> {

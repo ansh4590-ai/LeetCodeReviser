@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useData } from '@/lib/db/data-context';
 import { parseProblems } from '@/lib/parser';
-import { calculateBacklogDays } from '@/lib/scheduler';
+import { calculateBacklogDays, selectNewProblems } from '@/lib/scheduler';
 
 const CONSOLE_SNIPPET = `window.__rv = window.__rv || new Map();
 document.querySelectorAll('a[href^="/problems/"]').forEach(a => {
@@ -17,16 +17,46 @@ console.log(window.__rv.size + ' problems copied');`;
 
 export default function ImportPage() {
   const router = useRouter();
-  const { saveImports } = useData();
+  const { saveImports, problems, settings, isReady, storageError } = useData();
 
   // State
   const [activeTab, setActiveTab] = useState<'console' | 'extension'>('console');
   const [rawText, setRawText] = useState<string>('');
   const [newestFirst, setNewestFirst] = useState<boolean>(false);
-  const [reviewsPerDay, setReviewsPerDay] = useState<number>(5);
+  const [rate, setRate] = useState<number | null>(null);
+  const reviewsPerDay = rate ?? settings.dailyCap;
+  const [saveFailed, setSaveFailed] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [saveResult, setSaveResult] = useState<{ inserted: number; skipped: number } | null>(null);
+
+  // Track edits & pending redirects so editing during an ongoing import or countdown never causes stale redirects.
+  const importRevisionRef = useRef(0);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  const cancelPendingRedirect = useCallback(() => {
+    if (redirectTimerRef.current !== null) {
+      clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelPendingRedirect();
+    };
+  }, [cancelPendingRedirect]);
+
+  const handleRawTextChange = (nextText: string) => {
+    importRevisionRef.current += 1;
+    cancelPendingRedirect();
+    setSaveResult(null);
+    setSaveFailed(false);
+    setRawText(nextText);
+  };
 
   // Live tolerant parser execution
   const parseResult = useMemo(() => {
@@ -34,10 +64,11 @@ export default function ImportPage() {
     return parseProblems(rawText);
   }, [rawText]);
 
-  const backlogDays = useMemo(() => {
-    if (!parseResult) return 0;
-    return calculateBacklogDays(parseResult.problems.length, reviewsPerDay);
-  }, [parseResult, reviewsPerDay]);
+  const preview = useMemo(() => {
+    const fresh = selectNewProblems(parseResult?.problems ?? [], problems);
+    return newestFirst ? fresh.reverse() : fresh;
+  }, [parseResult, problems, newestFirst]);
+  const backlogDays = calculateBacklogDays(preview.length, reviewsPerDay);
 
   const copyCode = async () => {
     try {
@@ -60,17 +91,31 @@ export default function ImportPage() {
 
   const handleImport = async () => {
     if (!parseResult || parseResult.problems.length === 0) return;
+    const startedRevision = importRevisionRef.current;
+    cancelPendingRedirect();
+    setSaveFailed(false);
     setIsSaving(true);
     try {
       const result = await saveImports(parseResult.problems, reviewsPerDay, newestFirst);
+      if (!mountedRef.current || startedRevision !== importRevisionRef.current) {
+        return;
+      }
       setSaveResult(result);
-      setTimeout(() => {
-        router.push('/today');
+      redirectTimerRef.current = setTimeout(() => {
+        redirectTimerRef.current = null;
+        if (mountedRef.current && startedRevision === importRevisionRef.current) {
+          router.push('/today');
+        }
       }, 1500);
     } catch (err) {
+      if (mountedRef.current && startedRevision === importRevisionRef.current) {
+        setSaveFailed(true);
+      }
       console.error('Failed to save imported problems', err);
     } finally {
-      setIsSaving(false);
+      if (mountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -268,7 +313,7 @@ export default function ImportPage() {
                 id="paste-box"
                 rows={5}
                 value={rawText}
-                onChange={e => setRawText(e.target.value)}
+                onChange={e => handleRawTextChange(e.target.value)}
                 placeholder="Paste your copied problems here (e.g. 1. Two Sum 58.1% Easy)..."
                 className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-mono text-xs text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-primary)] leading-relaxed resize-y"
               />
@@ -277,7 +322,7 @@ export default function ImportPage() {
                 <span>Accepts numbers, titles, difficulties, acceptance rates, and links.</span>
                 {rawText && (
                   <button
-                    onClick={() => setRawText('')}
+                    onClick={() => handleRawTextChange('')}
                     className="text-red-500 hover:underline text-[11px]"
                   >
                     Clear text
@@ -317,22 +362,23 @@ export default function ImportPage() {
                   </h2>
                   <p className="text-xs text-[var(--text-muted)] mt-0.5">
                     <strong>{parseResult.problems.length} problems found</strong>,{' '}
-                    <span>{parseResult.duplicatesRemoved} duplicates removed</span>.
+                    <span>{parseResult.duplicatesRemoved} duplicates removed</span>.{' '}
+                    {preview.length} new, {parseResult.problems.length - preview.length} already saved.
                   </p>
                 </div>
 
                 {/* Live Backlog clearance message */}
                 <div className="px-3 py-1.5 rounded-md bg-[var(--bg-surface-low)] border border-[var(--border-hairline)] text-xs text-[var(--accent-primary)] font-medium">
-                  Your backlog clears in <strong>{backlogDays} days</strong>
+                  First reviews span <strong>{backlogDays} {backlogDays === 1 ? 'day' : 'days'}</strong>
                 </div>
               </div>
 
               {/* Import Options */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-lg bg-[var(--bg-surface-low)] border border-[var(--border-hairline)]">
-                {/* Reviews per day input */}
+                {/* New problems per day for this import input */}
                 <div>
                   <label htmlFor="daily-cap-input" className="text-xs font-semibold text-[var(--text-primary)] block mb-1">
-                    Reviews per day
+                    New problems per day for this import
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -341,28 +387,39 @@ export default function ImportPage() {
                       min={1}
                       max={50}
                       value={reviewsPerDay}
-                      onChange={e => setReviewsPerDay(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      onChange={e => {
+                        importRevisionRef.current += 1;
+                        cancelPendingRedirect();
+                        setSaveResult(null);
+                        setRate(Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)));
+                      }}
                       className="w-24 px-3 py-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
                     <span className="text-xs text-[var(--text-muted)]">problems / day</span>
                   </div>
                 </div>
 
-                {/* Newest first toggle */}
+                {/* Reverse pasted order toggle */}
                 <div className="flex items-center justify-between sm:justify-start sm:gap-4">
                   <div>
                     <span className="text-xs font-semibold text-[var(--text-primary)] block">
-                      Newest first
+                      Reverse pasted order
                     </span>
                     <span className="text-[11px] text-[var(--text-muted)]">
-                      Schedule recently solved problems first
+                      Schedule the last entries first
                     </span>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer">
                     <input
                       type="checkbox"
+                      aria-label="Reverse pasted order"
                       checked={newestFirst}
-                      onChange={e => setNewestFirst(e.target.checked)}
+                      onChange={e => {
+                        importRevisionRef.current += 1;
+                        cancelPendingRedirect();
+                        setSaveResult(null);
+                        setNewestFirst(e.target.checked);
+                      }}
                       className="sr-only peer"
                     />
                     <div className="w-9 h-5 bg-[var(--border-hairline)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[var(--accent-primary-container)]" />
@@ -382,7 +439,7 @@ export default function ImportPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-hairline)]/30">
-                    {parseResult.problems.slice(0, 50).map((p, idx) => (
+                    {preview.slice(0, 50).map((p, idx) => (
                       <tr key={idx} className="hover:bg-[var(--bg-surface-low)]/40">
                         <td className="py-2 px-3 font-mono text-[var(--text-muted)]">
                           {p.number ?? '—'}
@@ -410,7 +467,7 @@ export default function ImportPage() {
                           )}
                         </td>
                         <td className="py-2 px-3 text-[var(--text-muted)] font-mono text-[11px]">
-                          Step 1 (3d)
+                          Step 2 (3d)
                         </td>
                       </tr>
                     ))}
@@ -418,17 +475,22 @@ export default function ImportPage() {
                 </table>
               </div>
 
-              {parseResult.problems.length > 50 && (
+              {preview.length > 50 && (
                 <p className="text-[11px] text-[var(--text-muted)] text-center">
-                  Showing first 50 of {parseResult.problems.length} problems. All will be scheduled.
+                  Showing the first 50 of {preview.length} new problems.
                 </p>
               )}
 
+              {(storageError || saveFailed) && (
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                  Could not access your library. Check browser storage and retry.
+                </p>
+              )}
               {/* Action Button */}
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   onClick={handleImport}
-                  disabled={isSaving}
+                  disabled={!isReady || !!storageError || isSaving || !!saveResult || !preview.length}
                   className="px-6 py-2.5 rounded-md bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors disabled:opacity-50"
                 >
                   <span className="material-symbols-outlined text-[16px]">
@@ -439,7 +501,9 @@ export default function ImportPage() {
                       ? 'Building schedule...'
                       : saveResult !== null
                       ? `Added ${saveResult.inserted} new${saveResult.skipped > 0 ? `, skipped ${saveResult.skipped} existing` : ''}!`
-                      : `Build schedule for ${parseResult.problems.length} problems`}
+                      : !preview.length
+                      ? 'No new problems'
+                      : `Build schedule for ${preview.length} new problems`}
                   </span>
                 </button>
               </div>

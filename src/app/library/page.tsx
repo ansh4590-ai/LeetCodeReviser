@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useData } from '@/lib/db/data-context';
-import { INTERVALS, Difficulty } from '@/lib/types';
+import { INTERVALS } from '@/lib/types';
 
 export default function LibraryPage() {
   const { isReady, problems, userProblems, service, refresh } = useData();
@@ -21,17 +21,6 @@ export default function LibraryPage() {
   const userProblemsMap = useMemo(() => {
     return new Map(userProblems.map(up => [up.problemId, up]));
   }, [userProblems]);
-
-  // Check if any topics exist across all problems (Rule 4)
-  const allExistingTopics = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of problems) {
-      if (p.topics && p.topics.length > 0) {
-        p.topics.forEach(t => set.add(t));
-      }
-    }
-    return Array.from(set);
-  }, [problems]);
 
   // Stage distribution
   const stageDistribution = useMemo(() => {
@@ -76,12 +65,13 @@ export default function LibraryPage() {
     });
   }, [problems, searchQuery, difficultyFilter, stageFilter, userProblemsMap]);
 
-  // Pagination
+  // Pagination (clamped so filtering or removing items never strands the user on an empty page)
   const totalPages = Math.max(1, Math.ceil(filteredProblems.length / pageSize));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
   const paginatedProblems = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
+    const start = (safeCurrentPage - 1) * pageSize;
     return filteredProblems.slice(start, start + pageSize);
-  }, [filteredProblems, currentPage, pageSize]);
+  }, [filteredProblems, safeCurrentPage, pageSize]);
 
   // Add tag manually (Rule 4)
   const handleAddTag = async (problemId: string) => {
@@ -182,11 +172,13 @@ export default function LibraryPage() {
         <div className="grid grid-cols-7 gap-1.5 text-center">
           {INTERVALS.map((days, idx) => {
             const count = stageDistribution[idx];
-            const pct = userProblems.length > 0 ? (count / userProblems.length) * 100 : 0;
             return (
               <button
                 key={days}
-                onClick={() => setStageFilter(stageFilter === String(idx) ? 'all' : String(idx))}
+                onClick={() => {
+                  setStageFilter(stageFilter === String(idx) ? 'all' : String(idx));
+                  setCurrentPage(1);
+                }}
                 className={`p-2 rounded-md border text-center transition-all ${
                   stageFilter === String(idx)
                     ? 'border-[var(--accent-primary)] bg-[var(--bg-surface-low)] ring-1 ring-[var(--accent-primary)]'
@@ -246,7 +238,10 @@ export default function LibraryPage() {
 
           {stageFilter !== 'all' && (
             <button
-              onClick={() => setStageFilter('all')}
+              onClick={() => {
+                setStageFilter('all');
+                setCurrentPage(1);
+              }}
               className="px-2 py-1 rounded bg-[var(--bg-surface-low)] text-xs text-[var(--accent-primary)] flex items-center gap-1 border border-[var(--border-hairline)]"
             >
               <span>Stage {parseInt(stageFilter, 10) + 1}</span>
@@ -408,19 +403,19 @@ export default function LibraryPage() {
         {totalPages > 1 && (
           <div className="p-3 bg-[var(--bg-surface-low)]/50 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-muted)]">
             <span>
-              Page {currentPage} of {totalPages} ({filteredProblems.length} results)
+              Page {safeCurrentPage} of {totalPages} ({filteredProblems.length} results)
             </span>
             <div className="flex items-center gap-1">
               <button
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
+                onClick={() => setCurrentPage(Math.max(1, safeCurrentPage - 1))}
+                disabled={safeCurrentPage === 1}
                 className="px-2.5 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] disabled:opacity-40"
               >
                 Previous
               </button>
               <button
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
+                onClick={() => setCurrentPage(Math.min(totalPages, safeCurrentPage + 1))}
+                disabled={safeCurrentPage === totalPages}
                 className="px-2.5 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] disabled:opacity-40"
               >
                 Next

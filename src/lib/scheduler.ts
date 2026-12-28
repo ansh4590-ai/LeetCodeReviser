@@ -1,4 +1,13 @@
-import { INTERVALS, Rating, UserProblem, Problem, TodayQueue, ParsedProblem } from './types';
+import { titleToSlug } from './parser';
+import {
+  INTERVALS,
+  Rating,
+  RatingSnapshot,
+  UserProblem,
+  Problem,
+  TodayQueue,
+  ParsedProblem,
+} from './types';
 
 /**
  * Returns today's date formatted as YYYY-MM-DD in the local timezone.
@@ -71,10 +80,56 @@ export function applyRating(
 }
 
 /**
+ * Returns true when the latest persisted UserProblem still matches the snapshot
+ * that a tab started rating from (prevents duplicate review logs across tabs).
+ */
+export function isSnapshotCurrent(
+  current: Pick<UserProblem, 'reviewCount' | 'lastReviewedAt'>,
+  expected: RatingSnapshot
+): boolean {
+  return (
+    current.reviewCount === expected.reviewCount &&
+    current.lastReviewedAt === expected.lastReviewedAt
+  );
+}
+
+/**
+ * Match a pasted title or URL against the same problem imported by number.
+ * Prefer known numbers when both entries have one. Never rewrite saved IDs.
+ */
+export function selectNewProblems(parsed: ParsedProblem[], existing: Problem[]): ParsedProblem[] {
+  const ids = new Set(existing.map(p => p.id));
+  const numbers = new Set<number>();
+  const allAliases = new Set<string>();
+  const unnumberedAliases = new Set<string>();
+  function aliases(p: ParsedProblem) {
+    return [p.slug?.toLowerCase(), titleToSlug(p.title)].filter((x): x is string => !!x);
+  }
+  function remember(p: ParsedProblem) {
+    if (p.number !== undefined) numbers.add(p.number);
+    for (const alias of aliases(p)) {
+      allAliases.add(alias);
+      if (p.number === undefined) unnumberedAliases.add(alias);
+    }
+  }
+  existing.forEach(remember);
+  return parsed.filter(p => {
+    const id = p.number !== undefined ? String(p.number) : p.slug?.toLowerCase();
+    if (id && ids.has(id)) return false;
+    if (p.number !== undefined && numbers.has(p.number)) return false;
+    const known = p.number === undefined ? allAliases : unnumberedAliases;
+    if (aliases(p).some(alias => known.has(alias))) return false;
+    if (id) ids.add(id);
+    remember(p);
+    return true;
+  });
+}
+
+/**
  * Spreads imported problems across days.
- * Imported problems start at step 1.
+ * Imported problems start at internal step index 1 (displayed as Step 2, 3d).
  * Distributes 'reviewsPerDay' items per day, starting today.
- * If newestFirst is true, the order is reversed.
+ * If newestFirst is true, the pasted input order is reversed.
  */
 export function spreadImports(
   problems: ParsedProblem[],

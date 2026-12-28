@@ -2,6 +2,11 @@
 
 import React, { useState, useRef } from 'react';
 import { useData } from '@/lib/db/data-context';
+import {
+  validateBackup,
+  clampLegacyDailyCapAndValidate,
+  LegacyDailyCapError,
+} from '@/lib/db/indexed-db';
 import { useTheme } from '@/components/layout/theme-provider';
 import { ExportData } from '@/lib/types';
 import { getLocalToday } from '@/lib/scheduler';
@@ -12,6 +17,7 @@ interface BackupPreview {
   problemCount: number;
   scheduleCount: number;
   reviewCount: number;
+  legacyDailyCap?: number;
 }
 
 export default function SettingsPage() {
@@ -20,17 +26,22 @@ export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dailyCap, setDailyCap] = useState<number>(settings.dailyCap || 5);
+  const [draftCap, setDraftCap] = useState<string | null>(null);
+  const dailyCap = draftCap ?? String(settings.dailyCap);
+  const validCap = Number.isInteger(Number(dailyCap)) && Number(dailyCap) >= 1 && Number(dailyCap) <= 50;
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
   const [importStatus, setImportStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
 
-  // HIGH fix: backup preview state for the confirmation step
+  // Backup preview state for the confirmation step
   const [restorePreview, setRestorePreview] = useState<BackupPreview | null>(null);
+  const [clampLegacyCap, setClampLegacyCap] = useState<boolean>(false);
   const [isRestoring, setIsRestoring] = useState<boolean>(false);
 
   const handleSaveDailyCap = async () => {
-    await updateSettings({ dailyCap });
+    if (!validCap) return;
+    await updateSettings({ dailyCap: Number(dailyCap) });
+    setDraftCap(null);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2000);
   };
@@ -64,6 +75,8 @@ export default function SettingsPage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setRestorePreview(null);
+    setClampLegacyCap(false);
     setImportStatus({ text: 'Reading backup file…', isError: false });
 
     try {
@@ -75,21 +88,29 @@ export default function SettingsPage() {
         throw new Error('The file is not valid JSON.');
       }
 
-      // Basic structure check before passing to the service's full validator
-      const d = parsed as Record<string, unknown>;
-      if (!d || typeof d !== 'object') throw new Error('Backup file is not a JSON object.');
-      if (d.version !== 1) throw new Error(`Unsupported backup version "${d.version}".`);
-      if (!Array.isArray(d.problems)) throw new Error('Backup is missing the "problems" array.');
-      if (!Array.isArray(d.userProblems)) throw new Error('Backup is missing the "userProblems" array.');
-      if (!Array.isArray(d.reviews)) throw new Error('Backup is missing the "reviews" array.');
-
-      // Show preview and confirmation dialog — no write yet
-      setRestorePreview({
-        data: parsed as ExportData,
-        problemCount: (d.problems as unknown[]).length,
-        scheduleCount: (d.userProblems as unknown[]).length,
-        reviewCount: (d.reviews as unknown[]).length,
-      });
+      try {
+        validateBackup(parsed);
+        setRestorePreview({
+          data: parsed,
+          problemCount: parsed.problems.length,
+          scheduleCount: parsed.userProblems.length,
+          reviewCount: parsed.reviews.length,
+        });
+      } catch (validationErr) {
+        if (validationErr instanceof LegacyDailyCapError) {
+          // Validate all other fields strictly before offering explicit clamp-to-50 correction
+          validateBackup(parsed, { allowLegacyDailyCap: true });
+          setRestorePreview({
+            data: parsed,
+            problemCount: parsed.problems.length,
+            scheduleCount: parsed.userProblems.length,
+            reviewCount: parsed.reviews.length,
+            legacyDailyCap: validationErr.dailyCap,
+          });
+        } else {
+          throw validationErr;
+        }
+      }
       setImportStatus(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -103,9 +124,16 @@ export default function SettingsPage() {
   /** Called when user clicks "Yes, replace my data" in the confirmation dialog. */
   const handleConfirmRestore = async () => {
     if (!restorePreview) return;
+    if (restorePreview.legacyDailyCap !== undefined && !clampLegacyCap) return;
     setIsRestoring(true);
     try {
-      await importBackup(restorePreview.data);
+      const payload =
+        restorePreview.legacyDailyCap !== undefined
+          ? clampLegacyDailyCapAndValidate(restorePreview.data)
+          : restorePreview.data;
+      await importBackup(payload);
+      setDraftCap(null);
+      setClampLegacyCap(false);
       setRestorePreview(null);
       setImportStatus({
         text: `Restored ${restorePreview.problemCount} problems and ${restorePreview.reviewCount} reviews.`,
@@ -114,6 +142,7 @@ export default function SettingsPage() {
       setTimeout(() => setImportStatus(null), 4000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      setClampLegacyCap(false);
       setRestorePreview(null);
       setImportStatus({ text: `Restore failed: ${msg}`, isError: true });
       setTimeout(() => setImportStatus(null), 5000);
@@ -124,6 +153,7 @@ export default function SettingsPage() {
 
   const handleResetData = async () => {
     await resetAllData();
+    setDraftCap(null);
     setConfirmReset(false);
   };
 
@@ -180,13 +210,16 @@ export default function SettingsPage() {
             min={1}
             max={50}
             value={dailyCap}
-            onChange={e => setDailyCap(Math.max(1, parseInt(e.target.value, 10) || 1))}
+            aria-label="Daily quota, 1 to 50 problems"
+            aria-invalid={!validCap}
+            onChange={e => setDraftCap(e.target.value)}
             className="w-24 px-3 py-1.5 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
           />
-          <span className="text-xs text-[var(--text-muted)]">problems per day</span>
+          <span className="text-xs text-[var(--text-muted)]">problems per day (1–50)</span>
           <button
             onClick={handleSaveDailyCap}
-            className="px-3.5 py-1.5 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium transition-colors"
+            disabled={!validCap}
+            className="px-3.5 py-1.5 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium transition-colors disabled:opacity-50"
           >
             {savedNotice ? 'Saved!' : 'Save changes'}
           </button>
@@ -289,19 +322,40 @@ export default function SettingsPage() {
                   <strong>{restorePreview.reviewCount} review records</strong>. Your existing data
                   will be permanently replaced.
                 </p>
+                {restorePreview.legacyDailyCap !== undefined && (
+                  <label className="mt-2.5 flex items-start gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={clampLegacyCap}
+                      onChange={e => setClampLegacyCap(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      This backup has a daily quota of{' '}
+                      <strong>{restorePreview.legacyDailyCap}</strong> (above the current max of 50).
+                      Clamp it to <strong>50</strong> and restore.
+                    </span>
+                  </label>
+                )}
               </div>
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 onClick={handleConfirmRestore}
-                disabled={isRestoring}
+                disabled={
+                  isRestoring ||
+                  (restorePreview.legacyDailyCap !== undefined && !clampLegacyCap)
+                }
                 className="px-3.5 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
               >
                 {isRestoring ? 'Restoring…' : 'Yes, replace my data'}
               </button>
               <button
-                onClick={() => setRestorePreview(null)}
+                onClick={() => {
+                  setClampLegacyCap(false);
+                  setRestorePreview(null);
+                }}
                 disabled={isRestoring}
                 className="px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] text-xs text-[var(--text-muted)] border border-[var(--border-hairline)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50"
               >

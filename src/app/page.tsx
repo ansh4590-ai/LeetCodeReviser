@@ -32,7 +32,7 @@ export default function RootPage() {
     return (
       <div className="w-full max-w-[960px] mx-auto px-4 py-16 flex flex-col items-center justify-center min-h-[50vh]">
         <div className="w-6 h-6 border-2 border-[var(--accent-primary)] border-t-transparent rounded-full animate-spin mb-3" />
-        <span className="text-xs text-[var(--text-muted)]">Loading today's queue...</span>
+        <span className="text-xs text-[var(--text-muted)]">Loading today&apos;s queue...</span>
       </div>
     );
   }

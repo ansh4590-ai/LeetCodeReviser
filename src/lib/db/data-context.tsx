@@ -13,8 +13,9 @@ import {
   ParsedProblem,
   ExportData,
   ImportResult,
+  StaleRatingError,
 } from '../types';
-import { applyRating, spreadImports, getLocalToday } from '../scheduler';
+import { getLocalToday } from '../scheduler';
 
 interface DataContextType {
   service: DataService;
@@ -97,39 +98,33 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [load]);
 
   /**
-   * HIGH: Use atomic write (schedule + review log in one transaction).
+   * Atomically reads the latest schedule inside IndexedDB, rejects stale ratings
+   * (refreshing once here so callers never double-refresh), and writes both records.
    */
   const rateProblem = useCallback(
     async (up: UserProblem, rating: Rating) => {
-      const updated = applyRating(up, rating, getLocalToday());
-      const review: Review = {
-        id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        problemId: up.problemId,
-        rating,
-        previousStep: up.step,
-        newStep: updated.step,
-        reviewedAt: new Date().toISOString(),
-      };
-      // Single atomic write — both succeed or both fail
-      await service.rateProblemAtomic(updated, review);
+      try {
+        await service.rateProblemAtomic(up.problemId, rating, getLocalToday(), {
+          reviewCount: up.reviewCount,
+          lastReviewedAt: up.lastReviewedAt,
+        });
+      } catch (err) {
+        if (err instanceof StaleRatingError) {
+          await refresh();
+        }
+        throw err;
+      }
       await refresh();
     },
     [service, refresh]
   );
 
   /**
-   * HIGH: Skip problems that already exist. Never overwrites existing schedules.
+   * Filter against the saved library and schedule only new problems inside one transaction.
    */
   const saveImports = useCallback(
     async (parsed: ParsedProblem[], reviewsPerDay: number, newestFirst: boolean): Promise<ImportResult> => {
-      const { problems: newProbs, userProblems: newUps } = spreadImports(
-        parsed,
-        reviewsPerDay,
-        newestFirst,
-        getLocalToday()
-      );
-
-      const result = await service.insertNewProblems(newProbs, newUps);
+      const result = await service.insertNewProblems(parsed, { reviewsPerDay, newestFirst });
       await refresh();
       return result;
     },

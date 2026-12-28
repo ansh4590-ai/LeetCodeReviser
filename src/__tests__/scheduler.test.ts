@@ -173,7 +173,7 @@ test('getTodayQueue: completing cap problems hides queue; "5 more" reveals exact
   }));
 
   // Problems 1-5 were reviewed today; problems 6-8 are still pending
-  const reviewedTs = new Date(`${today}T09:00:00.000Z`).toISOString();
+  const reviewedTs = new Date(`${today}T09:00:00.000`).toISOString();
   const userProblems: UserProblem[] = Array.from({ length: 8 }, (_, i) => ({
     id: String(i + 1),
     problemId: String(i + 1),
@@ -212,10 +212,10 @@ test('timezone and date math: addDays handles month and leap year boundaries', (
 
 test('calculateStreak correctly computes consecutive review days', () => {
   const reviews: Review[] = [
-    { id: '1', problemId: '1', rating: 'easy', previousStep: 1, newStep: 2, reviewedAt: '2026-11-10T10:00:00.000Z' },
-    { id: '2', problemId: '2', rating: 'easy', previousStep: 1, newStep: 2, reviewedAt: '2026-11-09T10:00:00.000Z' },
-    { id: '3', problemId: '3', rating: 'easy', previousStep: 1, newStep: 2, reviewedAt: '2026-11-08T10:00:00.000Z' },
-    { id: '4', problemId: '4', rating: 'easy', previousStep: 1, newStep: 2, reviewedAt: '2026-11-05T10:00:00.000Z' }, // gap here
+    { id: '1', problemId: '1', rating: 'easy', previousStep: 1, newStep: 2, reviewedAt: new Date('2026-11-10T10:00:00').toISOString() },
+    { id: '2', problemId: '2', rating: 'easy', previousStep: 1, newStep: 2, reviewedAt: new Date('2026-11-09T10:00:00').toISOString() },
+    { id: '3', problemId: '3', rating: 'easy', previousStep: 1, newStep: 2, reviewedAt: new Date('2026-11-08T10:00:00').toISOString() },
+    { id: '4', problemId: '4', rating: 'easy', previousStep: 1, newStep: 2, reviewedAt: new Date('2026-11-05T10:00:00').toISOString() }, // gap here
   ];
 
   assert.equal(calculateStreak(reviews, '2026-11-10'), 3);

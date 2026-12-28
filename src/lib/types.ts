@@ -77,6 +77,35 @@ export interface TodayQueue {
   dailyCap: number;
 }
 
+/** Shared validation helper kept in types.ts to avoid circular imports between parser and scheduler. */
+export function isValidProblemNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+/** Optimistic concurrency snapshot checked inside IndexedDB before recording a rating. */
+export interface RatingSnapshot {
+  reviewCount: number;
+  lastReviewedAt?: string;
+}
+
+/** Thrown when another tab modified a problem's schedule before a rating transaction committed. */
+export class StaleRatingError extends Error {
+  constructor(message = 'This problem was already rated in another tab.') {
+    super(message);
+    this.name = 'StaleRatingError';
+  }
+}
+
+/** Thrown when a backup is otherwise valid except settings.dailyCap exceeds the current max of 50. */
+export class LegacyDailyCapError extends Error {
+  readonly dailyCap: number;
+  constructor(dailyCap: number) {
+    super(`Daily quota ${dailyCap} exceeds the current maximum of 50.`);
+    this.name = 'LegacyDailyCapError';
+    this.dailyCap = dailyCap;
+  }
+}
+
 /** Data service abstraction - implemented by IndexedDB (Phase 1) and Supabase (Phase 2) */
 export interface DataService {
   // Problems
@@ -95,10 +124,15 @@ export interface DataService {
   getAllReviews(): Promise<Review[]>;
   addReview(review: Review): Promise<void>;
   /**
-   * Atomically writes an updated UserProblem AND its Review log entry in one transaction.
-   * Prevents half-written state if either write fails.
+   * Atomically reads the latest UserProblem inside one transaction, rejects stale
+   * ratings with StaleRatingError, and writes both the updated schedule and Review log.
    */
-  rateProblemAtomic(updated: UserProblem, review: Review): Promise<void>;
+  rateProblemAtomic(
+    problemId: string,
+    rating: Rating,
+    todayStr: string,
+    expected: RatingSnapshot
+  ): Promise<{ updated: UserProblem; review: Review }>;
 
   // Settings
   getSettings(): Promise<Settings>;
@@ -112,15 +146,8 @@ export interface DataService {
    * Throws a descriptive error if anything is wrong. Only then clears and writes.
    */
   importAllData(data: ExportData): Promise<void>;
-  /**
-   * Insert only new problems — those whose id does not already exist.
-   * Returns the count of newly inserted records (problems inserted, userProblems inserted).
-   * Never overwrites existing UserProblem schedules or review history.
-   */
-  insertNewProblems(
-    problems: Problem[],
-    userProblems: UserProblem[]
-  ): Promise<{ inserted: number; skipped: number }>;
+  /** Filter against the saved library before allocating dates, in one transaction. */
+  insertNewProblems(parsed: ParsedProblem[], options: ImportOptions): Promise<ImportResult>;
   deleteAllData(): Promise<void>;
 }
 

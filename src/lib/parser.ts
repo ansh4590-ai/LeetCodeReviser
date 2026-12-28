@@ -1,4 +1,4 @@
-import { Difficulty, ParsedProblem, ParseResult } from './types';
+import { Difficulty, ParsedProblem, ParseResult, isValidProblemNumber } from './types';
 
 const DIFFICULTY_MAP: Record<string, Difficulty> = {
   easy: 'Easy',
@@ -22,7 +22,18 @@ const NOISE_WORDS = new Set([
 ]);
 
 const RELATIVE_DATE_REGEX = /^\d+\s+(?:second|minute|hour|day|week|month|year)s?\s+ago$/i;
-const PERCENTAGE_REGEX = /^\d+(\.\d+)?%$/;
+const PERCENTAGE_REGEX = /^\d+(?:\.\d+)?%$/;
+
+/**
+ * Strips leading checkmarks, brackets, whitespace, and list bullets (`-` only when followed by whitespace)
+ * so negative numbers like `-1. Two Sum` or `#-1. Two Sum` are preserved and rejected instead of turning into `1`.
+ */
+export function stripLeadingMarkers(line: string): string {
+  return line
+    .trim()
+    .replace(/^(?:[✓✔☑[\]()]+|\s+|-(?=\s))+/g, '')
+    .trim();
+}
 
 /**
  * Normalizes difficulty string to 'Easy' | 'Medium' | 'Hard' or undefined
@@ -32,6 +43,21 @@ function normalizeDifficulty(text: string): Difficulty | undefined {
   if (DIFFICULTY_MAP[cleaned]) return DIFFICULTY_MAP[cleaned];
   if (DIFFICULTY_MAP[text.trim().toLowerCase()]) return DIFFICULTY_MAP[text.trim().toLowerCase()];
   return undefined;
+}
+
+/**
+ * Matches standalone combined percentage + difficulty lines (e.g. "58.1% Easy", "100% Med.", "Easy 58.1%")
+ * so they are handled before numbered-problem matching in both main parsing and lookahead.
+ */
+function parseStandaloneRateAndDifficulty(line: string): Difficulty | undefined {
+  const match =
+    line.match(/^\d+(?:\.\d+)?%\s+(easy|med\.?|medium|hard)$/i) ??
+    line.match(/^(easy|med\.?|medium|hard)\s+\d+(?:\.\d+)?%$/i);
+  return match ? normalizeDifficulty(match[1]) : undefined;
+}
+
+function isNextProblemBoundary(line: string): boolean {
+  return /^#?-?\d+[.\s:-]/.test(line) || /leetcode\.com\/problems\//i.test(line);
 }
 
 /**
@@ -83,22 +109,30 @@ export function parseProblems(rawInput: string): ParseResult {
   const rawParsed: ParsedProblem[] = [];
 
   for (let i = 0; i < rawLines.length; i++) {
-    let line = rawLines[i];
-
-    // Strip leading checkmarks and brackets
-    line = line.replace(/^[✓✔☑\s\-[\]()]+/, '').trim();
+    const line = stripLeadingMarkers(rawLines[i]);
     if (!line) continue;
 
-    // Check if line is pure noise
+    // Check if line is pure noise, standalone difficulty, or combined percentage + difficulty
     const lower = line.toLowerCase();
-    if (NOISE_WORDS.has(lower) || RELATIVE_DATE_REGEX.test(line) || PERCENTAGE_REGEX.test(line)) {
+    if (
+      NOISE_WORDS.has(lower) ||
+      RELATIVE_DATE_REGEX.test(line) ||
+      PERCENTAGE_REGEX.test(line) ||
+      normalizeDifficulty(line) ||
+      parseStandaloneRateAndDifficulty(line)
+    ) {
+      continue;
+    }
+
+    // Reject negative numbered problem lines explicitly (e.g. "-1. Two Sum", "#-1. Two Sum")
+    if (/^#?-\d+[.\s:-]/.test(line)) {
       continue;
     }
 
     // Case 1: Standalone URL (e.g., https://leetcode.com/problems/two-sum/)
     const standaloneUrlMatch = line.match(/(?:https?:\/\/)?(?:www\.)?leetcode\.com\/problems\/([a-z0-9-]+)\/?/i);
     if (standaloneUrlMatch && (line.startsWith('http') || line.startsWith('leetcode.com'))) {
-      const slug = standaloneUrlMatch[1];
+      const slug = standaloneUrlMatch[1].toLowerCase();
       rawParsed.push({
         slug,
         title: slugToTitle(slug),
@@ -107,10 +141,14 @@ export function parseProblems(rawInput: string): ParseResult {
       continue;
     }
 
-    // Case 2: Numbered problem line: e.g. "3693. Climbing Stairs II ..."
-    const numberedMatch = line.match(/^(\d+)[\.\s\-:]+\s*(.*)$/);
+    // Case 2: Numbered problem line: e.g. "3693. Climbing Stairs II ..." or "#1 Two Sum"
+    const numberedMatch = line.match(/^#?(\d+)[\.\s\-:]+\s*(.*)$/);
     if (numberedMatch) {
-      const num = parseInt(numberedMatch[1], 10);
+      const num = Number(numberedMatch[1]);
+      if (!isValidProblemNumber(num)) {
+        // Reject 0 and unsafe integers consistently with validateBackup
+        continue;
+      }
       let rest = numberedMatch[2].trim();
 
       let directUrl: string | undefined;
@@ -120,7 +158,7 @@ export function parseProblems(rawInput: string): ParseResult {
       // Check for URL or slug at the end of the line
       const endUrlMatch = rest.match(/(?:https?:\/\/)?(?:www\.)?leetcode\.com\/problems\/([a-z0-9-]+)\/?$/i);
       if (endUrlMatch) {
-        slug = endUrlMatch[1];
+        slug = endUrlMatch[1].toLowerCase();
         directUrl = `https://leetcode.com/problems/${slug}/`;
         rest = rest.replace(endUrlMatch[0], '').trim();
       }
@@ -143,22 +181,46 @@ export function parseProblems(rawInput: string): ParseResult {
       // Clean up title
       let title = rest.replace(/\s+/g, ' ').trim();
 
-      // If title is empty but we have next line, check next lines for title/diff
+      // If title is empty but we have next line, check next line (ignoring noise/rates/difficulties)
       if (!title && i + 1 < rawLines.length) {
-        title = rawLines[++i].trim();
+        const candidateTitle = stripLeadingMarkers(rawLines[i + 1]);
+        if (
+          candidateTitle &&
+          !NOISE_WORDS.has(candidateTitle.toLowerCase()) &&
+          !PERCENTAGE_REGEX.test(candidateTitle) &&
+          !RELATIVE_DATE_REGEX.test(candidateTitle) &&
+          !normalizeDifficulty(candidateTitle) &&
+          !parseStandaloneRateAndDifficulty(candidateTitle)
+        ) {
+          title = candidateTitle;
+          i++;
+        }
       }
 
-      // Lookahead: if difficulty wasn't on the same line, check subsequent lines (up to 3)
+      // Lookahead: if difficulty wasn't on the same line, inspect subsequent lines (up to 6)
       if (!difficulty) {
-        for (let look = 1; look <= 3 && i + look < rawLines.length; look++) {
-          const nextL = rawLines[i + look].trim();
-          const nextDiff = normalizeDifficulty(nextL);
+        for (let look = 1; look <= 6 && i + look < rawLines.length; look++) {
+          const nextL = stripLeadingMarkers(rawLines[i + look]);
+          if (!nextL) continue;
+
+          // Handle combined percentage + difficulty (e.g. "58.1% Easy") before problem-boundary checks
+          const nextDiff = normalizeDifficulty(nextL) ?? parseStandaloneRateAndDifficulty(nextL);
           if (nextDiff) {
             difficulty = nextDiff;
             break;
           }
-          if (/^\d+[\.\s]/.test(nextL)) {
-            // Reached next problem
+
+          // Skip noise lines so percentages, relative dates, and status labels never stop lookahead
+          if (
+            NOISE_WORDS.has(nextL.toLowerCase()) ||
+            PERCENTAGE_REGEX.test(nextL) ||
+            RELATIVE_DATE_REGEX.test(nextL)
+          ) {
+            continue;
+          }
+
+          if (isNextProblemBoundary(nextL)) {
+            // Reached next problem (even if checkmarked, negative, #-prefixed, or a URL)
             break;
           }
         }
@@ -179,7 +241,7 @@ export function parseProblems(rawInput: string): ParseResult {
     // Case 3: Line with URL embedded (e.g. "Two Sum leetcode.com/problems/two-sum")
     const embeddedUrlMatch = line.match(/(?:https?:\/\/)?(?:www\.)?leetcode\.com\/problems\/([a-z0-9-]+)\/?/i);
     if (embeddedUrlMatch) {
-      const slug = embeddedUrlMatch[1];
+      const slug = embeddedUrlMatch[1].toLowerCase();
       const titlePart = line.replace(embeddedUrlMatch[0], '').replace(/\b(easy|med\.?|medium|hard)\b/gi, '').trim();
       const diffMatch = line.match(/\b(easy|med\.?|medium|hard)\b/i);
       rawParsed.push({
@@ -192,8 +254,8 @@ export function parseProblems(rawInput: string): ParseResult {
     }
 
     // Case 4: Plain title line (when no numbers exist)
-    // Only accept if line is not noise or pure number
-    if (line.length > 2 && !/^\d+$/.test(line)) {
+    // Only accept if line is not noise or pure number (including negative numbers)
+    if (line.length > 2 && !/^-?\d+$/.test(line)) {
       let rest = line;
       let difficulty: Difficulty | undefined;
       const diffRegex = /(?:^|\s)(easy|med\.?|medium|hard)(?:\s|$)/i;
