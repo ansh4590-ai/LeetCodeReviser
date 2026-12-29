@@ -16,6 +16,7 @@ const UNDO_TIMEOUT_MS = 8000;
 
 interface PendingUndo extends UndoRatingPayload {
   title: string;
+  hadUnsavedDraft?: boolean;
 }
 
 export default function TodayPage() {
@@ -26,6 +27,9 @@ export default function TodayPage() {
     userProblems,
     problems,
     settings,
+    noteDrafts,
+    setNoteDraft,
+    clearNoteDraft,
     rateProblem,
     undoRating,
     saveProblemNote,
@@ -84,11 +88,12 @@ export default function TodayPage() {
       setRatingInProgress(target.problemId);
       setSaveError(null);
       try {
+        const hadUnsavedDraft = Boolean(noteDrafts[target.problemId]);
         const undoPayload = await rateProblem(target, rating);
         const prob = problemsMap.get(target.problemId);
         const label = prob ? `${prob.number ? `${prob.number}. ` : ''}${prob.title}` : `Problem ${target.problemId}`;
         clearUndoTimer();
-        setPendingUndo({ ...undoPayload, title: label });
+        setPendingUndo({ ...undoPayload, title: label, hadUnsavedDraft });
         undoTimerRef.current = setTimeout(() => {
           undoTimerRef.current = null;
           setPendingUndo(null);
@@ -105,7 +110,15 @@ export default function TodayPage() {
         setRatingInProgress(null);
       }
     },
-    [activeProblem, ratingInProgress, undoInProgress, rateProblem, problemsMap, clearUndoTimer]
+    [
+      activeProblem,
+      ratingInProgress,
+      undoInProgress,
+      noteDrafts,
+      rateProblem,
+      problemsMap,
+      clearUndoTimer,
+    ]
   );
 
   const handleUndo = useCallback(async () => {
@@ -117,17 +130,21 @@ export default function TodayPage() {
     try {
       await undoRating(snapshot);
       setPendingUndo(null);
+      if (snapshot.hadUnsavedDraft && noteDrafts[snapshot.problemId]) {
+        setExpandedNoteId(prev => prev ?? snapshot.problemId);
+      }
     } catch (err) {
-      setPendingUndo(null);
       if (err instanceof StaleRatingError) {
+        setPendingUndo(null);
         setSaveError(err.message);
       } else {
+        // Retain pendingUndo on recoverable errors so the user can actually retry Undo.
         setSaveError('Could not undo the last rating. Please try again.');
       }
     } finally {
       setUndoInProgress(false);
     }
-  }, [pendingUndo, undoInProgress, ratingInProgress, clearUndoTimer, undoRating]);
+  }, [pendingUndo, undoInProgress, ratingInProgress, noteDrafts, clearUndoTimer, undoRating]);
 
   // Keyboard shortcuts 1, 2, 3 (with rule 11: do not fire while typing in an input/textarea)
   useEffect(() => {
@@ -282,6 +299,11 @@ export default function TodayPage() {
           <span className="text-[var(--text-primary)]">
             Rated <strong>{pendingUndo.title}</strong> as{' '}
             <strong className="capitalize">{pendingUndo.rating}</strong>.
+            {pendingUndo.hadUnsavedDraft && (
+              <span className="text-[var(--accent-primary)]">
+                {' '}Unsaved note draft kept — undo or open it in Library.
+              </span>
+            )}
           </span>
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -427,6 +449,11 @@ export default function TodayPage() {
                         {up.note ? 'sticky_note_2' : 'note_add'}
                       </span>
                       <span>{up.note ? 'Notes' : 'Add note'}</span>
+                      {noteDrafts[up.problemId] && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-medium">
+                          Unsaved draft
+                        </span>
+                      )}
                       {up.note?.complexity && expandedNoteId !== up.problemId && (
                         <span className="font-mono text-[11px] text-[var(--text-subtle)]">
                           ({up.note.complexity})
@@ -437,12 +464,17 @@ export default function TodayPage() {
 
                   {expandedNoteId === up.problemId && (
                     <ProblemNoteEditor
-                      key={`${up.problemId}-${up.note?.updatedAt ?? 'empty'}`}
+                      key={up.problemId}
                       note={up.note}
-                      onCancel={() => setExpandedNoteId(null)}
-                      onSave={async draft => {
-                        await saveProblemNote(up.problemId, draft);
-                        setExpandedNoteId(null);
+                      initialDraft={noteDrafts[up.problemId]}
+                      onDraftChange={value => setNoteDraft(up.problemId, value)}
+                      onCancel={() => {
+                        clearNoteDraft(up.problemId);
+                        setExpandedNoteId(prev => (prev === up.problemId ? null : prev));
+                      }}
+                      onSave={async (draft, expectedUpdatedAt) => {
+                        await saveProblemNote(up.problemId, draft, expectedUpdatedAt);
+                        setExpandedNoteId(prev => (prev === up.problemId ? null : prev));
                       }}
                     />
                   )}

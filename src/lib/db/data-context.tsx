@@ -16,8 +16,14 @@ import {
   ExportData,
   ImportResult,
   StaleRatingError,
+  StaleNoteError,
 } from '../types';
 import { getLocalToday } from '../scheduler';
+
+export interface SavedNoteDraft {
+  draft: ProblemNoteDraft;
+  expectedUpdatedAt?: string;
+}
 
 interface DataContextType {
   service: DataService;
@@ -28,10 +34,17 @@ interface DataContextType {
   userProblems: UserProblem[];
   reviews: Review[];
   settings: Settings;
+  noteDrafts: Record<string, SavedNoteDraft>;
+  setNoteDraft: (problemId: string, value: SavedNoteDraft | null) => void;
+  clearNoteDraft: (problemId: string) => void;
   refresh: () => Promise<void>;
   rateProblem: (userProblem: UserProblem, rating: Rating) => Promise<UndoRatingPayload>;
   undoRating: (payload: UndoRatingPayload) => Promise<void>;
-  saveProblemNote: (problemId: string, draft: ProblemNoteDraft) => Promise<void>;
+  saveProblemNote: (
+    problemId: string,
+    draft: ProblemNoteDraft,
+    expectedUpdatedAt?: string
+  ) => Promise<void>;
   /**
    * Saves imported problems, skipping those that already exist.
    * Returns inserted/skipped counts so the UI can show an informative message.
@@ -57,6 +70,26 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [userProblems, setUserProblems] = useState<UserProblem[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, SavedNoteDraft>>({});
+
+  const setNoteDraft = useCallback((problemId: string, value: SavedNoteDraft | null) => {
+    setNoteDrafts(prev => {
+      if (value === null) {
+        if (!(problemId in prev)) return prev;
+        const next = { ...prev };
+        delete next[problemId];
+        return next;
+      }
+      return { ...prev, [problemId]: value };
+    });
+  }, []);
+
+  const clearNoteDraft = useCallback(
+    (problemId: string) => {
+      setNoteDraft(problemId, null);
+    },
+    [setNoteDraft]
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -154,11 +187,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
   );
 
   const saveProblemNote = useCallback(
-    async (problemId: string, draft: ProblemNoteDraft): Promise<void> => {
-      await service.updateProblemNote(problemId, draft);
+    async (
+      problemId: string,
+      draft: ProblemNoteDraft,
+      expectedUpdatedAt?: string
+    ): Promise<void> => {
+      try {
+        await service.updateProblemNote(problemId, draft, expectedUpdatedAt);
+      } catch (err) {
+        if (err instanceof StaleNoteError) {
+          await refresh();
+        }
+        throw err;
+      }
+      clearNoteDraft(problemId);
       await refresh();
     },
-    [service, refresh]
+    [service, refresh, clearNoteDraft]
   );
 
   /**
@@ -209,6 +254,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         userProblems,
         reviews,
         settings,
+        noteDrafts,
+        setNoteDraft,
+        clearNoteDraft,
         refresh,
         rateProblem,
         undoRating,

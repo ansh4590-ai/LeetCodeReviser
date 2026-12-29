@@ -121,6 +121,14 @@ export class StaleRatingError extends Error {
   }
 }
 
+/** Thrown when another tab modified or cleared a problem's note before a save transaction committed. */
+export class StaleNoteError extends Error {
+  constructor(message = 'This note was updated in another tab.') {
+    super(message);
+    this.name = 'StaleNoteError';
+  }
+}
+
 /** Thrown when a backup is otherwise valid except settings.dailyCap exceeds the current max of 50. */
 export class LegacyDailyCapError extends Error {
   readonly dailyCap: number;
@@ -166,8 +174,13 @@ export interface DataService {
   /**
    * Updates or clears the problem note inside one readwrite transaction without
    * modifying scheduling state (step, dueDate, reviewCount, lastRating, lastReviewedAt).
+   * Rejects with StaleNoteError if another tab changed note.updatedAt since editing began.
    */
-  updateProblemNote(problemId: string, draft: ProblemNoteDraft): Promise<UserProblem>;
+  updateProblemNote(
+    problemId: string,
+    draft: ProblemNoteDraft,
+    expectedUpdatedAt?: string
+  ): Promise<UserProblem>;
 
   // Settings
   getSettings(): Promise<Settings>;

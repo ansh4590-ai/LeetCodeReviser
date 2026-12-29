@@ -20,11 +20,12 @@ import {
   MAX_COMPLEXITY_LENGTH,
   ExportData,
   StaleRatingError,
+  StaleNoteError,
   LegacyDailyCapError,
   isValidProblemNumber,
 } from '../types';
 
-export { StaleRatingError, LegacyDailyCapError };
+export { StaleRatingError, StaleNoteError, LegacyDailyCapError };
 
 interface ReviserDB extends DBSchema {
   problems: {
@@ -474,9 +475,13 @@ export class IndexedDBDataService implements DataService {
 
   /**
    * Saves or clears a problem's note in one readwrite transaction without touching
-   * any scheduling fields.
+   * any scheduling fields. Rejects with StaleNoteError when another tab updated the note.
    */
-  async updateProblemNote(problemId: string, draft: ProblemNoteDraft): Promise<UserProblem> {
+  async updateProblemNote(
+    problemId: string,
+    draft: ProblemNoteDraft,
+    expectedUpdatedAt?: string
+  ): Promise<UserProblem> {
     const intuition = draft.intuition.trim();
     const mistakes = draft.mistakes.trim();
     const complexity = draft.complexity.trim();
@@ -500,15 +505,27 @@ export class IndexedDBDataService implements DataService {
       throw new Error('This problem is no longer in your library.');
     }
 
+    if (current.note?.updatedAt !== expectedUpdatedAt) {
+      tx.abort();
+      await donePromise;
+      throw new StaleNoteError('This note was updated in another tab.');
+    }
+
     const updated: UserProblem = { ...current };
     if (!intuition && !mistakes && !complexity) {
       delete updated.note;
     } else {
+      const nowIso = new Date().toISOString();
+      const prevIso = current.note?.updatedAt;
+      const nextIso =
+        prevIso && nowIso <= prevIso
+          ? new Date(Date.parse(prevIso) + 1).toISOString()
+          : nowIso;
       updated.note = {
         intuition,
         mistakes,
         complexity,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nextIso,
       };
     }
 

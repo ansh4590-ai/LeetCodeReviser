@@ -4,6 +4,7 @@ import {
   IndexedDBDataService,
   validateBackup,
   StaleRatingError,
+  StaleNoteError,
 } from '../lib/db/indexed-db';
 import { spreadImports } from '../lib/scheduler';
 import { parseProblems } from '../lib/parser';
@@ -303,11 +304,15 @@ test('updateProblemNote trims, clears empty notes, enforces bounds, and preserve
   assert.equal(saved.note?.mistakes, 'Off-by-one loop bound');
   assert.equal(saved.note?.complexity, 'O(n^2)');
 
-  const cleared = await svc.updateProblemNote('516', {
-    intuition: '   ',
-    mistakes: '',
-    complexity: '  ',
-  });
+  const cleared = await svc.updateProblemNote(
+    '516',
+    {
+      intuition: '   ',
+      mistakes: '',
+      complexity: '  ',
+    },
+    saved.note?.updatedAt
+  );
   assert.equal('note' in cleared, false);
 
   await assert.rejects(() =>
@@ -343,6 +348,65 @@ test('concurrent rating and note update preserve both changes', async () => {
   assert.equal(saved.reviewCount, 1);
   assert.equal(saved.lastRating, 'easy');
   assert.equal(saved.note?.intuition, 'Palindrome DP');
+});
+
+test('concurrent note edits reject the stale tab with StaleNoteError and preserve the winning note', async () => {
+  const fakeDb = createFakeDB([makeProblem('516')]);
+  const svc = new TestableService(fakeDb);
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    // Seed initial note so both tabs start editing from the same updatedAt
+    const seeded = await svc.updateProblemNote('516', {
+      intuition: 'Initial',
+      mistakes: '',
+      complexity: 'O(n)',
+    });
+    const baseUpdatedAt = seeded.note?.updatedAt;
+    assert.ok(baseUpdatedAt);
+
+    const results = await Promise.allSettled([
+      svc.updateProblemNote(
+        '516',
+        { intuition: 'Tab A edit', mistakes: '', complexity: 'O(n)' },
+        baseUpdatedAt
+      ),
+      svc.updateProblemNote(
+        '516',
+        { intuition: 'Tab B edit', mistakes: '', complexity: 'O(n^2)' },
+        baseUpdatedAt
+      ),
+    ]);
+
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const fulfilled = results.filter(r => r.status === 'fulfilled');
+    const rejected = results.filter(r => r.status === 'rejected');
+
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
+    assert.ok(rejected[0].reason instanceof StaleNoteError);
+    assert.equal(unhandled.length, 0);
+
+    const winner = fakeDb.getState().userProblems[0].note;
+    assert.equal(winner?.intuition, 'Tab A edit');
+    assert.notEqual(winner?.updatedAt, baseUpdatedAt, 'updatedAt must advance monotonically');
+
+    // Clearing with stale expectedUpdatedAt must also fail instead of deleting the winner's note
+    await assert.rejects(
+      () =>
+        svc.updateProblemNote(
+          '516',
+          { intuition: '', mistakes: '', complexity: '' },
+          baseUpdatedAt
+        ),
+      StaleNoteError
+    );
+    assert.equal(fakeDb.getState().userProblems[0].note?.intuition, 'Tab A edit');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
 });
 
 test('backup validation accepts valid notes and legacy note-free backups, rejects invalid notes', () => {

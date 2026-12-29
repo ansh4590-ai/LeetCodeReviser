@@ -7,7 +7,17 @@ import { INTERVALS } from '@/lib/types';
 import { ProblemNoteEditor } from '@/components/problems/problem-note-editor';
 
 export default function LibraryPage() {
-  const { isReady, problems, userProblems, service, refresh, saveProblemNote } = useData();
+  const {
+    isReady,
+    problems,
+    userProblems,
+    service,
+    refresh,
+    noteDrafts,
+    setNoteDraft,
+    clearNoteDraft,
+    saveProblemNote,
+  } = useData();
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [difficultyFilter, setDifficultyFilter] = useState<string>('all');
@@ -399,7 +409,7 @@ export default function LibraryPage() {
                               <span className="material-symbols-outlined text-[14px]">
                                 {up.note ? 'sticky_note_2' : 'note_add'}
                               </span>
-                              <span>{up.note ? 'Note' : '+ note'}</span>
+                              <span>{up.note ? 'Note' : noteDrafts[p.id] ? 'Draft' : '+ note'}</span>
                             </button>
                           )}
                           <a
@@ -423,12 +433,17 @@ export default function LibraryPage() {
                       <tr className="bg-[var(--bg-surface-low)]/30">
                         <td colSpan={7} className="px-3 pb-3 pt-1">
                           <ProblemNoteEditor
-                            key={`${p.id}-${up.note?.updatedAt ?? 'empty'}`}
+                            key={p.id}
                             note={up.note}
-                            onCancel={() => setNoteProblemId(null)}
-                            onSave={async draft => {
-                              await saveProblemNote(p.id, draft);
-                              setNoteProblemId(null);
+                            initialDraft={noteDrafts[p.id]}
+                            onDraftChange={value => setNoteDraft(p.id, value)}
+                            onCancel={() => {
+                              clearNoteDraft(p.id);
+                              setNoteProblemId(prev => (prev === p.id ? null : prev));
+                            }}
+                            onSave={async (draft, expectedUpdatedAt) => {
+                              await saveProblemNote(p.id, draft, expectedUpdatedAt);
+                              setNoteProblemId(prev => (prev === p.id ? null : prev));
                             }}
                           />
                         </td>
