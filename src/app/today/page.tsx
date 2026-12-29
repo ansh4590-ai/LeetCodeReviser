@@ -17,6 +17,7 @@ const UNDO_TIMEOUT_MS = 8000;
 interface PendingUndo extends UndoRatingPayload {
   title: string;
   hadUnsavedDraft?: boolean;
+  paused?: boolean;
 }
 
 export default function TodayPage() {
@@ -139,6 +140,7 @@ export default function TodayPage() {
         setSaveError(err.message);
       } else {
         // Retain pendingUndo on recoverable errors so the user can actually retry Undo.
+        setPendingUndo(prev => (prev ? { ...prev, paused: true } : null));
         setSaveError('Could not undo the last rating. Please try again.');
       }
     } finally {
@@ -206,23 +208,44 @@ export default function TodayPage() {
   // Empty state: No problems imported at all
   if (userProblems.length === 0) {
     return (
-      <div className="w-full max-w-[960px] mx-auto px-4 py-16 flex flex-col items-center text-center">
-        <div className="w-14 h-14 rounded-full bg-[var(--bg-surface-low)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--accent-primary)] mb-4">
-          <span className="material-symbols-outlined text-[28px]">inventory_2</span>
+      <div className="w-full max-w-[960px] mx-auto px-4 py-12">
+        <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-8 sm:p-12 shadow-xs flex flex-col items-center text-center">
+          <div className="w-14 h-14 rounded-full bg-[var(--bg-surface-low)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--accent-primary)] mb-4">
+            <span className="material-symbols-outlined text-[28px]">inventory_2</span>
+          </div>
+          <h1 className="text-xl font-semibold text-[var(--text-primary)] mb-2">
+            Your revision queue is empty
+          </h1>
+          <p className="text-xs text-[var(--text-muted)] max-w-sm mb-6 leading-relaxed">
+            Import your solved LeetCode problems to automatically generate your spaced repetition schedule.
+          </p>
+          <Link
+            href="/import"
+            className="px-5 py-2.5 rounded-md bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium flex items-center gap-2 shadow-xs transition-colors"
+          >
+            <span className="material-symbols-outlined text-[16px]">sync</span>
+            <span>Import solved problems</span>
+          </Link>
+
+          <div className="w-full max-w-xl mt-8 pt-6 border-t border-dashed border-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
+            {[
+              { step: '1', title: 'Paste solved list', desc: 'Use the console snippet on Import' },
+              { step: '2', title: 'Spread across days', desc: 'Starts at your daily review quota' },
+              { step: '3', title: 'Rate recall', desc: 'Forgot / Hard / Easy moves the ladder' },
+            ].map(item => (
+              <div
+                key={item.step}
+                className="rounded-lg bg-[var(--bg-surface-low)]/60 border border-[var(--border-hairline)]/60 p-3 space-y-1"
+              >
+                <span className="inline-flex w-5 h-5 items-center justify-center rounded-full bg-[var(--bg-surface-high)] text-[var(--accent-primary)] text-[10px] font-bold">
+                  {item.step}
+                </span>
+                <p className="text-xs font-semibold text-[var(--text-primary)]">{item.title}</p>
+                <p className="text-[11px] text-[var(--text-subtle)] leading-snug">{item.desc}</p>
+              </div>
+            ))}
+          </div>
         </div>
-        <h1 className="text-xl font-semibold text-[var(--text-primary)] mb-2">
-          Your revision queue is empty
-        </h1>
-        <p className="text-xs text-[var(--text-muted)] max-w-sm mb-6 leading-relaxed">
-          Import your solved LeetCode problems to automatically generate your spaced repetition schedule.
-        </p>
-        <Link
-          href="/import"
-          className="px-5 py-2.5 rounded-md bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium flex items-center gap-2 shadow-xs transition-colors"
-        >
-          <span className="material-symbols-outlined text-[16px]">sync</span>
-          <span>Import solved problems</span>
-        </Link>
       </div>
     );
   }
@@ -292,37 +315,45 @@ export default function TodayPage() {
 
       {pendingUndo && (
         <div
+          key={pendingUndo.reviewId}
           role="status"
           aria-live="polite"
-          className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--accent-primary)]/40 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-[520px] overflow-hidden rounded-lg bg-[var(--bg-surface)] border border-[var(--accent-primary)]/40 shadow-lg animate-toast-enter"
         >
-          <span className="text-[var(--text-primary)]">
-            Rated <strong>{pendingUndo.title}</strong> as{' '}
-            <strong className="capitalize">{pendingUndo.rating}</strong>.
-            {pendingUndo.hadUnsavedDraft && (
-              <span className="text-[var(--accent-primary)]">
-                {' '}Unsaved note draft kept — undo or open it in Library.
-              </span>
-            )}
-          </span>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleUndo}
-              disabled={undoInProgress || ratingInProgress !== null}
-              className="px-3 py-1 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white font-semibold transition-colors disabled:opacity-50"
-            >
-              {undoInProgress ? 'Undoing...' : 'Undo'}
-            </button>
-            <button
-              type="button"
-              onClick={dismissUndo}
-              disabled={undoInProgress}
-              className="px-2 py-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors disabled:opacity-50"
-            >
-              Dismiss
-            </button>
+          <div className="p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span className="text-[var(--text-primary)] min-w-0">
+              Rated <strong>{pendingUndo.title}</strong> as{' '}
+              <strong className="capitalize">{pendingUndo.rating}</strong>.
+              {pendingUndo.hadUnsavedDraft && (
+                <span className="text-[var(--accent-primary)]">
+                  {' '}Unsaved note draft kept — undo or open it in Library.
+                </span>
+              )}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoInProgress || ratingInProgress !== null}
+                className="px-3 py-1 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white font-semibold transition-colors disabled:opacity-50"
+              >
+                {undoInProgress ? 'Undoing...' : 'Undo'}
+              </button>
+              <button
+                type="button"
+                onClick={dismissUndo}
+                disabled={undoInProgress}
+                className="px-2 py-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] transition-colors disabled:opacity-50"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
+          {!pendingUndo.paused && (
+            <div className="h-0.5 w-full bg-[var(--bg-surface-subtle)]">
+              <div className="h-full bg-[var(--accent-primary)] animate-countdown-bar" />
+            </div>
+          )}
         </div>
       )}
 
@@ -352,8 +383,10 @@ export default function TodayPage() {
             return (
               <article
                 key={up.id}
-                className={`relative bg-[var(--bg-surface)] rounded-md border border-[var(--border-hairline)] border-l-4 ${borderColor} p-4 sm:p-5 transition-all shadow-xs ${
-                  !isFirst ? 'opacity-85' : 'ring-1 ring-[var(--accent-primary)]/20'
+                className={`relative bg-[var(--bg-surface)] rounded-md border border-[var(--border-hairline)] border-l-4 ${borderColor} p-4 sm:p-5 transition-all duration-200 animate-card-enter ${
+                  isFirst
+                    ? 'ring-1 ring-[var(--accent-primary)]/35 shadow-sm'
+                    : 'opacity-75 hover:opacity-100 shadow-xs'
                 }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-3">

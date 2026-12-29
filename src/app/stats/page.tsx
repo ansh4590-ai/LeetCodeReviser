@@ -137,23 +137,44 @@ export default function StatsPage() {
 
   if (userProblems.length === 0) {
     return (
-      <div className="w-full max-w-[960px] mx-auto px-4 py-16 flex flex-col items-center text-center">
-        <div className="w-14 h-14 rounded-full bg-[var(--bg-surface-low)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--accent-primary)] mb-4">
-          <span className="material-symbols-outlined text-[28px]">query_stats</span>
+      <div className="w-full max-w-[960px] mx-auto px-4 py-12">
+        <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-8 sm:p-12 shadow-xs flex flex-col items-center text-center">
+          <div className="w-14 h-14 rounded-full bg-[var(--bg-surface-low)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--accent-primary)] mb-4">
+            <span className="material-symbols-outlined text-[28px]">query_stats</span>
+          </div>
+          <h1 className="text-xl font-semibold text-[var(--text-primary)] mb-2">
+            No analytics data yet
+          </h1>
+          <p className="text-xs text-[var(--text-muted)] max-w-sm mb-6 leading-relaxed">
+            Import your solved LeetCode problems and complete revision sessions to populate retention analytics.
+          </p>
+          <Link
+            href="/import"
+            className="px-5 py-2.5 rounded-md bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium flex items-center gap-2 shadow-xs transition-colors"
+          >
+            <span className="material-symbols-outlined text-[16px]">sync</span>
+            <span>Import problems</span>
+          </Link>
+
+          <div className="w-full max-w-xl mt-8 pt-6 border-t border-dashed border-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
+            {[
+              { icon: 'local_fire_department', title: 'Daily streak', desc: 'Computed from your real review log' },
+              { icon: 'bar_chart', title: '14-day activity', desc: 'Counts ratings logged each day' },
+              { icon: 'verified', title: 'Ladder maturity', desc: 'Tracks problems across all 7 steps' },
+            ].map(item => (
+              <div
+                key={item.title}
+                className="rounded-lg bg-[var(--bg-surface-low)]/60 border border-[var(--border-hairline)]/60 p-3 space-y-1"
+              >
+                <span className="material-symbols-outlined text-[16px] text-[var(--accent-primary)]">
+                  {item.icon}
+                </span>
+                <p className="text-xs font-semibold text-[var(--text-primary)]">{item.title}</p>
+                <p className="text-[11px] text-[var(--text-subtle)] leading-snug">{item.desc}</p>
+              </div>
+            ))}
+          </div>
         </div>
-        <h1 className="text-xl font-semibold text-[var(--text-primary)] mb-2">
-          No analytics data yet
-        </h1>
-        <p className="text-xs text-[var(--text-muted)] max-w-sm mb-6 leading-relaxed">
-          Import your solved LeetCode problems and complete revision sessions to populate retention analytics.
-        </p>
-        <Link
-          href="/import"
-          className="px-5 py-2.5 rounded-md bg-[var(--accent-primary-container)] text-white text-xs font-medium flex items-center gap-2 shadow-xs"
-        >
-          <span className="material-symbols-outlined text-[16px]">sync</span>
-          <span>Import problems</span>
-        </Link>
       </div>
     );
   }

@@ -15,6 +15,36 @@ document.querySelectorAll('a[href^="/problems/"]').forEach(a => {
 copy([...window.__rv.values()].join('\\n'));
 console.log(window.__rv.size + ' problems copied');`;
 
+const SNIPPET_TOKEN_REGEX =
+  /('(?:\\.|[^'])*'|\/(?:\\.|[^/])+\/[gimsuy]*|\b(?:const|new|if)\b|\b(?:window|document|console)\b)/g;
+
+function renderHighlightedLine(line: string): React.ReactNode {
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  for (const match of line.matchAll(SNIPPET_TOKEN_REGEX)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      parts.push(line.slice(lastIndex, idx));
+    }
+    const token = match[0];
+    let cls = 'text-[var(--text-primary)]';
+    if (token.startsWith("'")) cls = 'text-[var(--diff-easy)]';
+    else if (token.startsWith('/')) cls = 'text-[var(--diff-med)]';
+    else if (token === 'const' || token === 'new' || token === 'if') cls = 'text-[var(--accent-primary)] font-semibold';
+    else if (token === 'window' || token === 'document' || token === 'console') cls = 'text-[var(--diff-hard)]';
+    parts.push(
+      <span key={idx} className={cls}>
+        {token}
+      </span>
+    );
+    lastIndex = idx + token.length;
+  }
+  if (lastIndex < line.length) {
+    parts.push(line.slice(lastIndex));
+  }
+  return parts;
+}
+
 export default function ImportPage() {
   const router = useRouter();
   const { saveImports, problems, settings, isReady, storageError } = useData();
@@ -264,9 +294,25 @@ export default function ImportPage() {
                 </button>
               </div>
 
-              {/* Exact code snippet required by prompt */}
-              <div className="relative rounded-lg bg-[var(--bg-canvas)] text-[var(--text-primary)] p-3 font-mono text-[11px] leading-relaxed overflow-x-auto border border-[var(--border-hairline)]">
-                <pre>{CONSOLE_SNIPPET}</pre>
+              {/* Exact code snippet required by prompt, rendered with lightweight syntax tinting and non-selectable line numbers */}
+              <div className="relative rounded-lg bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden border border-[var(--border-hairline)]">
+                <div className="px-3 py-1.5 bg-[var(--bg-surface-low)] border-b border-[var(--border-hairline)]/60 flex items-center justify-between text-[10px] font-mono text-[var(--text-subtle)]">
+                  <span>Console snippet · JavaScript</span>
+                  <span>8 lines</span>
+                </div>
+                <pre className="p-3 font-mono text-[11px] leading-relaxed overflow-x-auto">
+                  {CONSOLE_SNIPPET.split('\n').map((line, idx) => (
+                    <div key={idx} className="flex">
+                      <span
+                        aria-hidden="true"
+                        className="select-none w-5 pr-2 text-right text-[var(--text-subtle)] shrink-0"
+                      >
+                        {idx + 1}
+                      </span>
+                      <code className="flex-1">{renderHighlightedLine(line)}</code>
+                    </div>
+                  ))}
+                </pre>
               </div>
 
               {/* Expandable "What does this code do?" panel */}

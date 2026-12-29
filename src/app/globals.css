@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @font-face {
   font-family: 'Material Symbols Outlined';
@@ -37,7 +38,7 @@
   
   --text-primary: #151b29;
   --text-muted: #3e4947;
-  --text-subtle: #6e7977;
+  --text-subtle: #56615f;
   
   --border-hairline: #bdc9c6;
   --border-strong: #6e7977;
@@ -73,7 +74,7 @@
   
   --text-primary: #E8EBF0;
   --text-muted: #9BA3AF;
-  --text-subtle: #6B7280;
+  --text-subtle: #8A94A6;
   
   --border-hairline: #2D3746;
   --border-strong: #4B5565;
@@ -112,4 +113,56 @@ body {
 :focus-visible {
   outline: 2px solid var(--accent-primary-container);
   outline-offset: 2px;
+}
+
+@keyframes card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes countdown-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@layer utilities {
+  .animate-card-enter {
+    animation: card-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .animate-toast-enter {
+    animation: toast-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .animate-countdown-bar {
+    transform-origin: left;
+    animation: countdown-shrink 8s linear forwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-enter,
+  .animate-toast-enter,
+  .animate-countdown-bar {
+    animation: none;
+  }
 }

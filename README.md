@@ -105,6 +105,16 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 
 ---
 
+## Screenshots
+
+| Dark Mode | Light Mode |
+| --- | --- |
+| ![Landing (Dark)](docs/screenshots/landing-dark.png) | ![Landing (Light)](docs/screenshots/landing-light.png) |
+| ![Today Queue (Dark)](docs/screenshots/today-dark.png) | ![Today Queue (Light)](docs/screenshots/today-light.png) |
+| ![Import Walkthrough (Dark)](docs/screenshots/import-dark.png) | ![Import Walkthrough (Light)](docs/screenshots/import-light.png) |
+
+---
+
 ## Backup & Restore
 
 Because browsers can clear IndexedDB when device storage is constrained, go to **Settings** (`/settings`) to download a timestamped `reviser-backup-YYYY-MM-DD.json` file anytime. You can restore this backup on any browser or device.

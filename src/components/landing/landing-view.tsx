@@ -91,37 +91,34 @@ export function LandingView() {
 
   return (
     <div className="flex flex-col w-full">
-      {/* Editorial Sub-nav */}
-      <div className="w-full bg-[var(--bg-surface)] border-b border-[var(--border-hairline)]/30">
-        <div className="max-w-[960px] mx-auto px-4 py-2.5 flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2 text-[var(--text-muted)]">
-            <span className="font-semibold text-[var(--text-primary)]">Reviser</span>
-            <span>/</span>
-            <span>Spaced revision engine</span>
-          </div>
-          <div className="flex items-center gap-4">
-            <a href="#how-it-works" className="hidden sm:inline-block text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors">
+      {/* Hero Section */}
+      <section className="w-full py-10 md:py-14">
+        <div className="max-w-[960px] mx-auto px-4 flex flex-col items-center text-center">
+          {/* Lightweight in-page jump links (avoids duplicating the global header) */}
+          <nav
+            aria-label="Page sections"
+            className="hidden sm:inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs mb-6 shadow-xs"
+          >
+            <a
+              href="#how-it-works"
+              className="px-3 py-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-low)] transition-colors"
+            >
               How it works
             </a>
-            <a href="#simulator" className="hidden sm:inline-block text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors">
+            <a
+              href="#simulator"
+              className="px-3 py-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-low)] transition-colors"
+            >
               Ladder simulator
             </a>
-            <a href="#faq" className="hidden sm:inline-block text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors">
+            <a
+              href="#faq"
+              className="px-3 py-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-low)] transition-colors"
+            >
               FAQ
             </a>
-            <Link
-              href="/import"
-              className="px-3 py-1 rounded-md bg-[var(--accent-primary-container)] text-white hover:bg-[var(--accent-primary-hover)] transition-colors font-medium text-xs"
-            >
-              Import solved problems
-            </Link>
-          </div>
-        </div>
-      </div>
+          </nav>
 
-      {/* Hero Section */}
-      <section className="w-full py-12 md:py-16">
-        <div className="max-w-[960px] mx-auto px-4 flex flex-col items-center text-center">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--bg-surface-low)] text-[var(--accent-primary)] text-xs font-medium mb-5 border border-[var(--border-hairline)]">
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-primary-container)]"></span>
             <span>Evidence-based recall for coding interviews</span>

@@ -282,7 +282,7 @@ export default function LibraryPage() {
                 <th className="py-2.5 px-3 font-semibold w-32">Stage</th>
                 <th className="py-2.5 px-3 font-semibold w-28">Next due</th>
                 <th className="py-2.5 px-3 font-semibold w-20">Reviews</th>
-                <th className="py-2.5 px-3 font-semibold w-24 text-right">Actions</th>
+                <th className="py-2.5 px-3 font-semibold w-36 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]/30">
@@ -390,8 +390,8 @@ export default function LibraryPage() {
                       <td className="py-2.5 px-3 text-[var(--text-muted)] font-mono">
                         {up?.reviewCount ?? 0}
                       </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-2.5">
                           {up && (
                             <button
                               type="button"
@@ -399,7 +399,7 @@ export default function LibraryPage() {
                               onClick={() =>
                                 setNoteProblemId(prev => (prev === p.id ? null : p.id))
                               }
-                              className={`inline-flex items-center gap-0.5 text-xs transition-colors ${
+                              className={`inline-flex items-center gap-1 whitespace-nowrap text-xs transition-colors ${
                                 up.note
                                   ? 'text-[var(--accent-primary)] font-medium'
                                   : 'text-[var(--text-muted)] hover:text-[var(--accent-primary)]'
@@ -421,7 +421,7 @@ export default function LibraryPage() {
                             }
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-[var(--accent-primary)] hover:underline inline-flex items-center gap-0.5 text-xs"
+                            className="text-[var(--accent-primary)] hover:underline inline-flex items-center gap-0.5 whitespace-nowrap text-xs"
                           >
                             <span>Solve</span>
                             <span className="material-symbols-outlined text-[13px]">arrow_outward</span>
