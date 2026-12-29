@@ -217,7 +217,7 @@ export default function ImportPage() {
                 Show only your solved problems
               </h2>
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                On LeetCode’s Problems page, open the filter, set <strong>Status</strong> to <strong>Solved</strong>, and scroll until every row has loaded.
+                On LeetCode’s Problems page (works even if your profile is private), open the filter and set <strong>Status</strong> to <strong>Solved</strong>. Scroll all the way down to the very bottom (the last page) until every problem you have solved up to today has loaded, then run the snippet in the <strong>Console</strong> tab so it captures your full list.
               </p>
             </div>
           </div>
