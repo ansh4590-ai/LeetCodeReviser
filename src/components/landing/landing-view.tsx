@@ -92,38 +92,8 @@ export function LandingView() {
   return (
     <div className="flex flex-col w-full">
       {/* Hero Section */}
-      <section className="w-full py-10 md:py-14">
+      <section className="w-full py-12 md:py-16">
         <div className="max-w-[960px] mx-auto px-4 flex flex-col items-center text-center">
-          {/* Lightweight in-page jump links (avoids duplicating the global header) */}
-          <nav
-            aria-label="Page sections"
-            className="hidden sm:inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs mb-6 shadow-xs"
-          >
-            <a
-              href="#how-it-works"
-              className="px-3 py-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-low)] transition-colors"
-            >
-              How it works
-            </a>
-            <a
-              href="#simulator"
-              className="px-3 py-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-low)] transition-colors"
-            >
-              Ladder simulator
-            </a>
-            <a
-              href="#faq"
-              className="px-3 py-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-low)] transition-colors"
-            >
-              FAQ
-            </a>
-          </nav>
-
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--bg-surface-low)] text-[var(--accent-primary)] text-xs font-medium mb-5 border border-[var(--border-hairline)]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-primary-container)]"></span>
-            <span>Evidence-based recall for coding interviews</span>
-          </div>
-
           <h1 className="text-3xl sm:text-4xl md:text-5xl font-semibold text-[var(--text-primary)] max-w-[780px] tracking-tight leading-tight mb-4">
             Stop re-solving problems you’ve already solved.
           </h1>
