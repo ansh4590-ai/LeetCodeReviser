@@ -246,29 +246,37 @@ export function LandingView() {
                         </a>
                       </div>
 
-                      {/* Rating Buttons */}
-                      <div className="flex items-center gap-2 pt-2 border-t border-[var(--border-hairline)]/30">
-                        <button
-                          onClick={() => handleDemoRating(p.id, 'forgot')}
-                          className="flex-1 sm:flex-initial px-3 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-red-500/10 text-[var(--text-primary)] hover:text-red-500 border border-[var(--border-hairline)] text-xs font-medium transition-colors"
-                        >
-                          {getIntervalLabel(p.step, 'forgot')}
-                        </button>
-                        <button
-                          onClick={() => handleDemoRating(p.id, 'hard')}
-                          className="flex-1 sm:flex-initial px-3 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-amber-500/10 text-[var(--text-primary)] hover:text-amber-600 border border-[var(--border-hairline)] text-xs font-medium transition-colors"
-                        >
-                          {getIntervalLabel(p.step, 'hard')}
-                        </button>
-                        <button
-                          onClick={() => handleDemoRating(p.id, 'easy')}
-                          className="flex-1 sm:flex-initial px-4 py-1.5 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium transition-colors shadow-xs"
-                        >
-                          {getIntervalLabel(p.step, 'easy')}
-                        </button>
-                        <span className="text-[11px] text-[var(--text-subtle)] hidden sm:inline ml-auto">
-                          Shortcuts: 1 • 2 • 3
-                        </span>
+                      {/* Rating Buttons (all neutral by default so none biases the choice; semantic color on hover) */}
+                      <div className="pt-2.5 border-t border-[var(--border-hairline)]/30 space-y-2">
+                        <p className="text-[11px] text-[var(--text-subtle)]">
+                          How well did you recall it? The number shows when it comes back (1d = tomorrow).
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => handleDemoRating(p.id, 'forgot')}
+                            title="Forgot — reset to step 1 and review again tomorrow"
+                            className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--diff-hard-bg)] hover:text-[var(--diff-hard)] hover:border-[var(--diff-hard-border)] focus-visible:bg-[var(--diff-hard-bg)] focus-visible:text-[var(--diff-hard)] focus-visible:border-[var(--diff-hard-border)] text-xs font-medium transition-colors"
+                          >
+                            {getIntervalLabel(p.step, 'forgot')}
+                          </button>
+                          <button
+                            onClick={() => handleDemoRating(p.id, 'hard')}
+                            title="Hard — stay on this step and repeat the same gap"
+                            className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--diff-med-bg)] hover:text-[var(--diff-med)] hover:border-[var(--diff-med-border)] focus-visible:bg-[var(--diff-med-bg)] focus-visible:text-[var(--diff-med)] focus-visible:border-[var(--diff-med-border)] text-xs font-medium transition-colors"
+                          >
+                            {getIntervalLabel(p.step, 'hard')}
+                          </button>
+                          <button
+                            onClick={() => handleDemoRating(p.id, 'easy')}
+                            title="Easy — move up one step to space out the next review"
+                            className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--diff-easy-bg)] hover:text-[var(--diff-easy)] hover:border-[var(--diff-easy-border)] focus-visible:bg-[var(--diff-easy-bg)] focus-visible:text-[var(--diff-easy)] focus-visible:border-[var(--diff-easy-border)] text-xs font-medium transition-colors"
+                          >
+                            {getIntervalLabel(p.step, 'easy')}
+                          </button>
+                          <span className="text-[11px] text-[var(--text-subtle)] hidden sm:inline ml-auto">
+                            Shortcuts: 1 • 2 • 3
+                          </span>
+                        </div>
                       </div>
                     </article>
                   );
@@ -351,24 +359,28 @@ export function LandingView() {
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     onClick={() => handleSimRating('forgot')}
-                    className="p-2.5 rounded-md bg-[var(--bg-surface)] hover:bg-red-500/10 border border-[var(--border-hairline)] text-center transition-colors"
+                    className="group p-2.5 rounded-md bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--diff-hard-bg)] hover:border-[var(--diff-hard-border)] hover:text-[var(--diff-hard)] focus-visible:bg-[var(--diff-hard-bg)] focus-visible:border-[var(--diff-hard-border)] focus-visible:text-[var(--diff-hard)] text-center transition-colors"
                   >
-                    <span className="block font-semibold text-xs text-red-600 dark:text-red-400">Forgot</span>
-                    <span className="text-[11px] text-[var(--text-subtle)]">Resets to 1d</span>
+                    <span className="block font-semibold text-xs">Forgot</span>
+                    <span className="text-[11px] text-[var(--text-subtle)] group-hover:text-[var(--diff-hard)]">
+                      Resets to 1d
+                    </span>
                   </button>
                   <button
                     onClick={() => handleSimRating('hard')}
-                    className="p-2.5 rounded-md bg-[var(--bg-surface)] hover:bg-amber-500/10 border border-[var(--border-hairline)] text-center transition-colors"
+                    className="group p-2.5 rounded-md bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--diff-med-bg)] hover:border-[var(--diff-med-border)] hover:text-[var(--diff-med)] focus-visible:bg-[var(--diff-med-bg)] focus-visible:border-[var(--diff-med-border)] focus-visible:text-[var(--diff-med)] text-center transition-colors"
                   >
-                    <span className="block font-semibold text-xs text-amber-600 dark:text-amber-400">Hard</span>
-                    <span className="text-[11px] text-[var(--text-subtle)]">Repeat {INTERVALS[simStep]}d</span>
+                    <span className="block font-semibold text-xs">Hard</span>
+                    <span className="text-[11px] text-[var(--text-subtle)] group-hover:text-[var(--diff-med)]">
+                      Repeat {INTERVALS[simStep]}d
+                    </span>
                   </button>
                   <button
                     onClick={() => handleSimRating('easy')}
-                    className="p-2.5 rounded-md bg-[var(--accent-primary-container)] text-white text-center hover:bg-[var(--accent-primary-hover)] transition-colors"
+                    className="group p-2.5 rounded-md bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--diff-easy-bg)] hover:border-[var(--diff-easy-border)] hover:text-[var(--diff-easy)] focus-visible:bg-[var(--diff-easy-bg)] focus-visible:border-[var(--diff-easy-border)] focus-visible:text-[var(--diff-easy)] text-center transition-colors"
                   >
                     <span className="block font-semibold text-xs">Easy</span>
-                    <span className="text-[11px] text-teal-100">
+                    <span className="text-[11px] text-[var(--text-subtle)] group-hover:text-[var(--diff-easy)]">
                       Advance to {INTERVALS[Math.min(INTERVALS.length - 1, simStep + 1)]}d
                     </span>
                   </button>

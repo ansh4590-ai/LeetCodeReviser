@@ -513,40 +513,47 @@ export default function TodayPage() {
                   )}
                 </div>
 
-                {/* Rating buttons */}
-                <div className="flex items-center justify-between gap-3 pt-3 mt-3 border-t border-[var(--border-hairline)]/30">
-                  <div className="flex items-center gap-2 w-full sm:w-auto">
-                    <button
-                      onClick={() => handleRate('forgot', up)}
-                      disabled={ratingInProgress !== null || undoInProgress}
-                      className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-red-500/10 text-[var(--text-primary)] hover:text-red-600 dark:hover:text-red-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors disabled:opacity-50"
-                      title="Forgot (Shortcut: 1)"
-                    >
-                      {getIntervalLabel(up.step, 'forgot')}
-                    </button>
-                    <button
-                      onClick={() => handleRate('hard', up)}
-                      disabled={ratingInProgress !== null || undoInProgress}
-                      className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] hover:bg-amber-500/10 text-[var(--text-primary)] hover:text-amber-600 dark:hover:text-amber-400 border border-[var(--border-hairline)] text-xs font-medium transition-colors disabled:opacity-50"
-                      title="Hard (Shortcut: 2)"
-                    >
-                      {getIntervalLabel(up.step, 'hard')}
-                    </button>
-                    <button
-                      onClick={() => handleRate('easy', up)}
-                      disabled={ratingInProgress !== null || undoInProgress}
-                      className="flex-1 sm:flex-initial px-4 py-1.5 rounded bg-[var(--accent-primary-container)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium transition-colors shadow-xs disabled:opacity-50"
-                      title="Easy (Shortcut: 3)"
-                    >
-                      {getIntervalLabel(up.step, 'easy')}
-                    </button>
-                  </div>
-
+                {/* Rating buttons (all neutral by default; semantic color feedback on hover/focus) */}
+                <div className="pt-3 mt-3 border-t border-[var(--border-hairline)]/30 space-y-2">
                   {isFirst && (
-                    <span className="text-[11px] text-[var(--text-subtle)] hidden sm:inline">
-                      Shortcuts: <strong>1</strong> • <strong>2</strong> • <strong>3</strong>
-                    </span>
+                    <p className="text-[11px] text-[var(--text-subtle)]">
+                      How well did you recall it? The number shows when it comes back (1d = tomorrow).
+                    </p>
                   )}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 w-full sm:w-auto">
+                      <button
+                        onClick={() => handleRate('forgot', up)}
+                        disabled={ratingInProgress !== null || undoInProgress}
+                        className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--diff-hard-bg)] hover:text-[var(--diff-hard)] hover:border-[var(--diff-hard-border)] focus-visible:bg-[var(--diff-hard-bg)] focus-visible:text-[var(--diff-hard)] focus-visible:border-[var(--diff-hard-border)] text-xs font-medium transition-colors disabled:opacity-50"
+                        title="Forgot — reset to step 1 and review tomorrow (Shortcut: 1)"
+                      >
+                        {getIntervalLabel(up.step, 'forgot')}
+                      </button>
+                      <button
+                        onClick={() => handleRate('hard', up)}
+                        disabled={ratingInProgress !== null || undoInProgress}
+                        className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--diff-med-bg)] hover:text-[var(--diff-med)] hover:border-[var(--diff-med-border)] focus-visible:bg-[var(--diff-med-bg)] focus-visible:text-[var(--diff-med)] focus-visible:border-[var(--diff-med-border)] text-xs font-medium transition-colors disabled:opacity-50"
+                        title="Hard — stay on this step and repeat the same gap (Shortcut: 2)"
+                      >
+                        {getIntervalLabel(up.step, 'hard')}
+                      </button>
+                      <button
+                        onClick={() => handleRate('easy', up)}
+                        disabled={ratingInProgress !== null || undoInProgress}
+                        className="flex-1 sm:flex-initial px-3.5 py-1.5 rounded bg-[var(--bg-surface-low)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:bg-[var(--diff-easy-bg)] hover:text-[var(--diff-easy)] hover:border-[var(--diff-easy-border)] focus-visible:bg-[var(--diff-easy-bg)] focus-visible:text-[var(--diff-easy)] focus-visible:border-[var(--diff-easy-border)] text-xs font-medium transition-colors disabled:opacity-50"
+                        title="Easy — move up one step to space out the next review (Shortcut: 3)"
+                      >
+                        {getIntervalLabel(up.step, 'easy')}
+                      </button>
+                    </div>
+
+                    {isFirst && (
+                      <span className="text-[11px] text-[var(--text-subtle)] hidden sm:inline">
+                        Shortcuts: <strong>1</strong> • <strong>2</strong> • <strong>3</strong>
+                      </span>
+                    )}
+                  </div>
                 </div>
               </article>
             );
