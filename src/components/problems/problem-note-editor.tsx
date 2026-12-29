@@ -99,10 +99,11 @@ export function ProblemNoteEditor({
           id={intuitionId}
           rows={2}
           maxLength={MAX_NOTE_TEXT_LENGTH}
+          disabled={isSaving}
           value={intuition}
           onChange={e => handleFieldChange('intuition', e.target.value)}
           placeholder="Core idea or pattern to recall next time..."
-          className="w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:border-[var(--accent-primary)] focus:outline-none resize-y"
+          className="w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:border-[var(--accent-primary)] focus:outline-none resize-y disabled:opacity-60"
         />
       </div>
 
@@ -114,10 +115,11 @@ export function ProblemNoteEditor({
           id={mistakesId}
           rows={2}
           maxLength={MAX_NOTE_TEXT_LENGTH}
+          disabled={isSaving}
           value={mistakes}
           onChange={e => handleFieldChange('mistakes', e.target.value)}
           placeholder="Edge cases, off-by-one bugs, or traps you hit..."
-          className="w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:border-[var(--accent-primary)] focus:outline-none resize-y"
+          className="w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2 text-xs text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:border-[var(--accent-primary)] focus:outline-none resize-y disabled:opacity-60"
         />
       </div>
 
@@ -129,10 +131,11 @@ export function ProblemNoteEditor({
           id={complexityId}
           type="text"
           maxLength={MAX_COMPLEXITY_LENGTH}
+          disabled={isSaving}
           value={complexity}
           onChange={e => handleFieldChange('complexity', e.target.value)}
           placeholder="e.g. Time O(n log n), Space O(n)"
-          className="w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:border-[var(--accent-primary)] focus:outline-none font-mono"
+          className="w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:border-[var(--accent-primary)] focus:outline-none font-mono disabled:opacity-60"
         />
       </div>
 

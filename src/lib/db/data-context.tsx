@@ -233,6 +233,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const importBackup = useCallback(
     async (data: ExportData) => {
       await service.importAllData(data);
+      setNoteDrafts({});
       await refresh();
     },
     [service, refresh]
@@ -240,6 +241,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const resetAllData = useCallback(async () => {
     await service.deleteAllData();
+    setNoteDrafts({});
     await refresh();
   }, [service, refresh]);
 
